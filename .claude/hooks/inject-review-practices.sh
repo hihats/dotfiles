@@ -13,6 +13,9 @@ set -euo pipefail
 REVIEW_SKILLS='^([^:]+:)?(code-review|security-review|simplify|dependabot-review-.*)$'
 # 置き場所を固定しないのは、リポジトリごとに documents/ や docs/ と異なるため
 PRACTICES_DOC_RE='(^|/)code_review_practices\.md$'
+# core.quotePath 既定では非 ASCII を含むパスが "..." に囲まれて出るので上の正規表現に掛からない。
+# `ls-files -z` で拾うこともできるが、パスは ASCII に揃える規約にして対象外とし、警告だけ出す
+QUOTED_DOC_RE='^".*code_review_practices\.md"$'
 
 input="$(cat)"
 
@@ -34,35 +37,49 @@ project_root() {
 
 # 追跡ファイルだけを対象にするのは、node_modules 等を走査しないためと、
 # 未追跡の下書きを規約として扱わないため。非 git ディレクトリでは空になる
+tracked_files() {
+  git -C "$1" ls-files 2>/dev/null || true
+}
+
 practices_docs() {
-  local root="$1"
-  git -C "$root" ls-files 2>/dev/null | grep -E "$PRACTICES_DOC_RE" || true
+  grep -E "$PRACTICES_DOC_RE" <<<"$1" | paste -sd, - || true
+}
+
+quoted_docs() {
+  grep -E "$QUOTED_DOC_RE" <<<"$1" | paste -sd, - || true
 }
 
 emit_context() {
-  local event="$1" root="$2" docs="$3"
-  local message
-  message="コードレビュー系のスキルが起動しました。Standards 軸の基準として、リポジトリ ${root} の ${docs} も読んでください。"
-  message+="該当する項目は節番号と強制力表記（MUST / 推奨 / 好み）つきで引用してください。"
-  message+="この文書は 1 人のレビュワーの判断の記録であり、チームの合意事項ではないと冒頭に明記されています。"
-  message+="MUST 表記の項目でも、PR へのコメントは [IMO] を基本にしてください。"
-  message+="あわせて CLAUDE.md の観点も含めてください。読み込まれているすべての CLAUDE.md（ユーザー global、プロジェクト、AGENTS.md）の規約を基準に加え、"
-  message+="変更された関数・クラスごとに循環的複雑度、凝集度、結合度を評価し、コード・テスト・コミットログ・コメントの書き分け（How / What / Why / Why not）も確認してください。"
+  local event="$1" root="$2" docs="$3" quoted="$4"
+  local message=""
+  if [ -n "$docs" ]; then
+    message="コードレビュー系のスキルが起動しました。Standards 軸の基準として、リポジトリ ${root} の ${docs} も読んでください。"
+    message+="該当する項目は節番号と強制力表記（MUST / 推奨 / 好み）つきで引用してください。"
+    message+="文書冒頭にある位置づけ（誰の判断の記録か、チームの合意事項か）に従ってください。"
+    message+="合意事項でない文書では、MUST 表記の項目でも PR へのコメントは [IMO] を基本にしてください。"
+    message+="あわせて CLAUDE.md の観点も含めてください。読み込まれているすべての CLAUDE.md（ユーザー global、プロジェクト、AGENTS.md）の規約を基準に加え、"
+    message+="変更された関数・クラスごとに循環的複雑度、凝集度、結合度を評価し、コード・テスト・コミットログ・コメントの書き分け（How / What / Why / Why not）も確認してください。"
+  fi
+  if [ -n "$quoted" ]; then
+    message+="警告: リポジトリ ${root} の code_review_practices.md が非 ASCII を含むパスにあるため対象外です（${quoted}）。パスは ASCII のみにしてください。"
+  fi
   jq -cn --arg event "$event" --arg message "$message" \
     '{hookSpecificOutput: {hookEventName: $event, additionalContext: $message}}'
 }
 
 main() {
-  local event name root docs
+  local event name root files docs quoted
   # hook の失敗は既定で非ブロッキングだが、JSON でない stdin で jq のエラーを毎回表示させない
   jq -e . <<<"$input" >/dev/null 2>&1 || exit 0
   event="$(jq -r '.hook_event_name // ""' <<<"$input")"
   name="$(skill_name)"
   [[ "$name" =~ $REVIEW_SKILLS ]] || exit 0
   root="$(project_root)"
-  docs="$(practices_docs "$root" | paste -sd, -)"
-  [ -n "$docs" ] || exit 0
-  emit_context "$event" "$root" "$docs"
+  files="$(tracked_files "$root")"
+  docs="$(practices_docs "$files")"
+  quoted="$(quoted_docs "$files")"
+  [ -n "$docs$quoted" ] || exit 0
+  emit_context "$event" "$root" "$docs" "$quoted"
 }
 
 main
