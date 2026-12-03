@@ -1,0 +1,89 @@
+# Command policy for Codex CLI. The forbidden rules mirror the Bash deny list in
+# .claude/settings.json; the Claude allow list is NOT mirrored, because a Codex "allow"
+# runs the command outside the sandbox (official rules docs), whereas the sandbox already
+# runs workspace commands without prompting under approval_policy = "on-request".
+# Allow is therefore reserved for commands the sandbox blocks: .git is read-only inside
+# workspace-write, so git/gh writes would otherwise prompt for escalation every time.
+# Even then, only subcommands that cannot take a command as an argument: `git pull` is not
+# allowed because `--upload-pack='<cmd>; git-upload-pack' .` runs <cmd> outside the sandbox.
+# Kept under codex/ rather than .codex/ so Codex does not also load it as a project layer here.
+# makesymlink.sh links this to ~/.codex/rules/dotfiles.rules (default.rules is left to the
+# TUI's "always allow" writes). Rules are prefix matches only, so a flag placed after other
+# arguments (e.g. `git push origin --force`) is not caught here; the Claude globs were wider.
+# Reads of secrets (.env, credentials, ...) have no equivalent in sandbox_mode; see README.
+# Validate: codex execpolicy check --rules codex/rules/dotfiles.rules -- <command>
+# `match` / `not_match` are checked when the file loads, so a wrong rule fails at startup.
+
+# --- commands the sandbox would block (.git writes): run outside it without prompting ---
+prefix_rule(
+    pattern = ["git", ["add", "switch"]],
+    decision = "allow",
+    match = ["git add -A", "git switch -c topic"],
+    not_match = ["git commit -m x", "git pull --rebase"],
+)
+prefix_rule(
+    pattern = ["gh", "pr", ["view", "list", "checks"]],
+    decision = "allow",
+    match = ["gh pr view 1", "gh pr list --state open", "gh pr checks 1"],
+    not_match = ["gh pr merge 1"],
+)
+prefix_rule(
+    pattern = ["gh", "issue", "view"],
+    decision = "allow",
+    match = ["gh issue view 1"],
+    not_match = ["gh issue close 1"],
+)
+prefix_rule(
+    pattern = ["gh", "search", "issues"],
+    decision = "allow",
+    match = ["gh search issues bug"],
+)
+
+# --- destructive or network commands: refuse outright ---
+prefix_rule(
+    pattern = ["sudo"],
+    decision = "forbidden",
+    justification = "No privilege escalation from an agent session",
+    match = ["sudo ls"],
+)
+prefix_rule(
+    pattern = ["rm", ["-rf", "-fr", "-r", "-R"]],
+    decision = "forbidden",
+    justification = "Recursive delete; remove files by hand instead",
+    match = ["rm -rf build", "rm -r build"],
+    not_match = ["rm build/out.txt"],
+)
+# Prefix matching cannot enumerate every recursive spelling (`rm --recursive`, `rm -v -r`),
+# and Codex's own dangerous-command check only flags `rm` with a force flag. So every other
+# rm asks first; the forbidden rule above still wins for the -r forms (strictest decision).
+prefix_rule(
+    pattern = ["rm"],
+    decision = "prompt",
+    match = ["rm build/out.txt", "rm --recursive build"],
+)
+prefix_rule(
+    pattern = ["chown"],
+    decision = "forbidden",
+    justification = "Ownership changes are never needed in project work",
+    match = ["chown -R me ."],
+)
+prefix_rule(
+    pattern = [["curl", "wget", "nc"]],
+    decision = "forbidden",
+    justification = "Network fetches go through the tool's own fetch, not the shell",
+    match = ["curl -s http://example.com", "wget http://example.com", "nc -l 8080"],
+)
+prefix_rule(
+    pattern = ["git", "branch", "-D"],
+    decision = "forbidden",
+    justification = "Force-delete of a branch loses unmerged work",
+    match = ["git branch -D topic"],
+    not_match = ["git branch -d topic"],
+)
+prefix_rule(
+    pattern = ["git", "push", ["-f", "--force", "--force-with-lease", "-d", "--delete", "--mirror", "--prune"]],
+    decision = "forbidden",
+    justification = "Force, delete, mirror and prune pushes rewrite or remove remote history",
+    match = ["git push -f origin main", "git push --force origin main", "git push --delete origin topic", "git push --mirror"],
+    not_match = ["git push origin main"],
+)

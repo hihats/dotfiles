@@ -17,13 +17,29 @@ mkdir -p ~/.claude
 ln -sf ~/github/hihats/dotfiles/.claude/settings.json ~/.claude/settings.json
 mkdir -p ~/.agents
 ln -sf ~/github/hihats/dotfiles/.agents/AGENTS.md ~/.agents/AGENTS.md
+# ~/.claude/CLAUDE.md is not a symlink: Cowork sessions skip a symlinked user CLAUDE.md (memory docs).
+# An existing regular file is left alone so Claude-only additions survive. A leftover symlink is
+# removed first, because `>` would write through it into AGENTS.md.
+[ -L ~/.claude/CLAUDE.md ] && rm ~/.claude/CLAUDE.md
+[ -f ~/.claude/CLAUDE.md ] || printf '@~/.agents/AGENTS.md\n' > ~/.claude/CLAUDE.md
 mkdir -p ~/.claude/skills
-ln -sfn ~/github/hihats/dotfiles/.claude/skills/invest ~/.claude/skills/invest
+ln -sfn ~/github/hihats/dotfiles/.agents/skills/invest ~/.claude/skills/invest
 mkdir -p ~/.claude/rules
 ln -sf ~/github/hihats/dotfiles/.claude/rules/worktree.md ~/.claude/rules/worktree.md
-ln -sf ~/github/hihats/dotfiles/.claude/rules/claims.md ~/.claude/rules/claims.md
+ln -sf ~/github/hihats/dotfiles/.agents/rules/claims.md ~/.claude/rules/claims.md
 mkdir -p ~/.claude/hooks
 ln -sf ~/github/hihats/dotfiles/.claude/hooks/inject-review-practices.sh ~/.claude/hooks/inject-review-practices.sh
+
+# Codex CLI: same AGENTS.md as Claude; tool-neutral skills/rules live in .agents/
+# Sources live in codex/, not .codex/: Codex loads <repo>/.codex/ as a trusted project layer
+# on top of ~/.codex/, so the symlinked files would be read twice when working in this repo.
+mkdir -p ~/.codex/rules ~/.codex/instructions ~/.agents/skills
+ln -sf ~/github/hihats/dotfiles/.agents/AGENTS.md ~/.codex/AGENTS.md
+ln -sf ~/github/hihats/dotfiles/codex/config.toml ~/.codex/config.toml
+ln -sf ~/github/hihats/dotfiles/codex/hooks.json ~/.codex/hooks.json
+ln -sf ~/github/hihats/dotfiles/codex/rules/dotfiles.rules ~/.codex/rules/dotfiles.rules
+ln -sf ~/github/hihats/dotfiles/.agents/rules/claims.md ~/.codex/instructions/claims.md
+ln -sfn ~/github/hihats/dotfiles/.agents/skills/invest ~/.agents/skills/invest
 
 # Neovim
 mkdir -p ~/.config
