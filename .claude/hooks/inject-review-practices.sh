@@ -41,8 +41,12 @@ tracked_files() {
   git -C "$1" ls-files 2>/dev/null || true
 }
 
+# index に残っていても作業ツリーから消えた（未 staging の削除）文書は読めないので除く
 practices_docs() {
-  grep -E "$PRACTICES_DOC_RE" <<<"$1" | paste -sd, - || true
+  local root="$1" path
+  grep -E "$PRACTICES_DOC_RE" <<<"$2" | while IFS= read -r path; do
+    [ -f "$root/$path" ] && printf '%s\n' "$path"
+  done | paste -sd, - || true
 }
 
 quoted_docs() {
@@ -76,7 +80,7 @@ main() {
   [[ "$name" =~ $REVIEW_SKILLS ]] || exit 0
   root="$(project_root)"
   files="$(tracked_files "$root")"
-  docs="$(practices_docs "$files")"
+  docs="$(practices_docs "$root" "$files")"
   quoted="$(quoted_docs "$files")"
   [ -n "$docs$quoted" ] || exit 0
   emit_context "$event" "$root" "$docs" "$quoted"
