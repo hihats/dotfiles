@@ -17,6 +17,11 @@ mkdir -p ~/.claude
 ln -sf ~/github/hihats/dotfiles/.claude/settings.json ~/.claude/settings.json
 mkdir -p ~/.agents
 ln -sf ~/github/hihats/dotfiles/.agents/AGENTS.md ~/.agents/AGENTS.md
+# ~/.claude/CLAUDE.md is not a symlink: Cowork sessions skip a symlinked user CLAUDE.md (memory docs).
+# An existing regular file is left alone so Claude-only additions survive. A leftover symlink is
+# removed first, because `>` would write through it into AGENTS.md.
+[ -L ~/.claude/CLAUDE.md ] && rm ~/.claude/CLAUDE.md
+[ -f ~/.claude/CLAUDE.md ] || printf '@~/.agents/AGENTS.md\n' > ~/.claude/CLAUDE.md
 mkdir -p ~/.claude/skills
 ln -sfn ~/github/hihats/dotfiles/.agents/skills/invest ~/.claude/skills/invest
 mkdir -p ~/.claude/rules
