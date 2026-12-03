@@ -1,4 +1,9 @@
-# Command policy for Codex CLI, mirroring the Bash allow/deny list in .claude/settings.json.
+# Command policy for Codex CLI. The forbidden rules mirror the Bash deny list in
+# .claude/settings.json; the Claude allow list is NOT mirrored, because a Codex "allow"
+# runs the command outside the sandbox (official rules docs), whereas the sandbox already
+# runs workspace commands without prompting under approval_policy = "on-request".
+# Allow is therefore reserved for commands the sandbox blocks: .git is read-only inside
+# workspace-write, so git/gh writes would otherwise prompt for escalation every time.
 # Kept under codex/ rather than .codex/ so Codex does not also load it as a project layer here.
 # makesymlink.sh links this to ~/.codex/rules/dotfiles.rules (default.rules is left to the
 # TUI's "always allow" writes). Rules are prefix matches only, so a flag placed after other
@@ -7,42 +12,7 @@
 # Validate: codex execpolicy check --rules codex/rules/dotfiles.rules -- <command>
 # `match` / `not_match` are checked when the file loads, so a wrong rule fails at startup.
 
-# --- read-only / low-risk commands: run without prompting ---
-prefix_rule(
-    pattern = ["ls"],
-    decision = "allow",
-    match = ["ls -la"],
-)
-prefix_rule(
-    pattern = ["cat"],
-    decision = "allow",
-    match = ["cat README.md"],
-)
-prefix_rule(
-    pattern = ["find"],
-    decision = "allow",
-    match = ["find . -name '*.md'"],
-)
-prefix_rule(
-    pattern = ["jq"],
-    decision = "allow",
-    match = ["jq -r .cwd"],
-)
-prefix_rule(
-    pattern = ["mkdir"],
-    decision = "allow",
-    match = ["mkdir -p build"],
-)
-prefix_rule(
-    pattern = ["cp"],
-    decision = "allow",
-    match = ["cp a b"],
-)
-prefix_rule(
-    pattern = ["echo"],
-    decision = "allow",
-    match = ["echo hi"],
-)
+# --- commands the sandbox would block (.git writes): run outside it without prompting ---
 prefix_rule(
     pattern = ["git", ["add", "switch", "pull"]],
     decision = "allow",
@@ -80,6 +50,14 @@ prefix_rule(
     justification = "Recursive delete; remove files by hand instead",
     match = ["rm -rf build", "rm -r build"],
     not_match = ["rm build/out.txt"],
+)
+# Prefix matching cannot enumerate every recursive spelling (`rm --recursive`, `rm -v -r`),
+# and Codex's own dangerous-command check only flags `rm` with a force flag. So every other
+# rm asks first; the forbidden rule above still wins for the -r forms (strictest decision).
+prefix_rule(
+    pattern = ["rm"],
+    decision = "prompt",
+    match = ["rm build/out.txt", "rm --recursive build"],
 )
 prefix_rule(
     pattern = ["chown"],
