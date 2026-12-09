@@ -6,6 +6,8 @@
 # workspace-write, so git/gh writes would otherwise prompt for escalation every time.
 # Even then, only subcommands that cannot take a command as an argument: `git pull` is not
 # allowed because `--upload-pack='<cmd>; git-upload-pack' .` runs <cmd> outside the sandbox.
+# Nor subcommands that run repository hooks: `git switch` runs post-checkout, which a repo can
+# point into the worktree via `core.hooksPath` (husky), where the agent can edit it inside the sandbox.
 # Kept under codex/ rather than .codex/ so Codex does not also load it as a project layer here.
 # makesymlink.sh links this to ~/.codex/rules/dotfiles.rules (default.rules is left to the
 # TUI's "always allow" writes). Rules are prefix matches only, so a flag placed after other
@@ -16,10 +18,10 @@
 
 # --- commands the sandbox would block (.git writes): run outside it without prompting ---
 prefix_rule(
-    pattern = ["git", ["add", "switch"]],
+    pattern = ["git", "add"],
     decision = "allow",
-    match = ["git add -A", "git switch -c topic"],
-    not_match = ["git commit -m x", "git pull --rebase"],
+    match = ["git add -A"],
+    not_match = ["git commit -m x", "git pull --rebase", "git switch -c topic"],
 )
 prefix_rule(
     pattern = ["gh", "pr", ["view", "list", "checks"]],

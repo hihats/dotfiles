@@ -73,6 +73,7 @@ Claude Codeとの差分:
 - `Read`/`Edit`のdeny（`.env`や認証情報）に相当する設定が`sandbox_mode`方式にはない。AGENTS.mdで指示するにとどまる
 - 前方一致ルールなので、`git push origin --force`のようにフラグが後ろに来る形は禁止できない。ネットワークは有効なので、この形を通信制限で止めることもできない
 - `git pull`はallowにしていない。`--upload-pack=`で任意コマンドをsandbox外で実行できるため。pullは`.git`への書き込みで毎回エスカレーション確認になる
+- `git switch`もallowにしていない。post-checkout hookを起動し、`core.hooksPath`が作業ツリー内を指すリポジトリ（husky等）ではsandbox内で編集したhookがsandbox外で動くため。ブランチ切替は`.git`への書き込みでエスカレーション確認になる
 - `rm`は`-r`系を禁止し、それ以外（`--recursive`を含む）は毎回確認にしている。前方一致では再帰フラグを列挙しきれず、Codex本体の危険コマンド判定も`-f`付きの`rm`しか見ないため
 - Claude Codeのプラグイン（meta-review, ocp-guard）はCodexでは動かない
 - Codexは`config.toml`に自分でも書き込む（プロジェクトのtrust、`codex mcp add`）。symlink先のこのリポジトリに差分が出るのは想定内
