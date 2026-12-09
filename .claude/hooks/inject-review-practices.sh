@@ -37,8 +37,10 @@ project_root() {
 
 # 追跡ファイルだけを対象にするのは、node_modules 等を走査しないためと、
 # 未追跡の下書きを規約として扱わないため。非 git ディレクトリでは空になる
+# ユーザー設定で core.quotePath=false だと非 ASCII パスが引用なしで出て本文側に掛かり、
+# 環境によって対象が変わるので既定値に固定する
 tracked_files() {
-  git -C "$1" ls-files 2>/dev/null || true
+  git -C "$1" -c core.quotePath=true ls-files 2>/dev/null || true
 }
 
 # index に残っていても作業ツリーから消えた（未 staging の削除）文書は読めないので除く
