@@ -17,9 +17,10 @@ mkdir -p ~/.claude
 ln -sf ~/github/hihats/dotfiles/.claude/settings.json ~/.claude/settings.json
 mkdir -p ~/.agents
 ln -sf ~/github/hihats/dotfiles/.agents/AGENTS.md ~/.agents/AGENTS.md
-# ~/.claude/CLAUDE.md is not a symlink: Cowork sessions skip a symlinked user CLAUDE.md (memory docs).
-# An existing regular file is left alone so Claude-only additions survive. A leftover symlink is
-# removed first, because `>` would write through it into AGENTS.md.
+# ~/.claude/CLAUDE.md is a regular file, not a symlink, so Claude-only global instructions can be
+# added next to the import without Codex (which reads ~/.codex/AGENTS.md -> the same file) seeing them.
+# Cowork does not read ~/.claude/CLAUDE.md at all, so it is not a reason either way. An existing file is
+# left alone; a leftover symlink is removed first, because `>` would write through it into AGENTS.md.
 [ -L ~/.claude/CLAUDE.md ] && rm ~/.claude/CLAUDE.md
 [ -f ~/.claude/CLAUDE.md ] || printf '@~/.agents/AGENTS.md\n' > ~/.claude/CLAUDE.md
 mkdir -p ~/.claude/skills
