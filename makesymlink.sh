@@ -20,9 +20,16 @@ ln -sf ~/github/hihats/dotfiles/.agents/AGENTS.md ~/.agents/AGENTS.md
 # ~/.claude/CLAUDE.md is a regular file, not a symlink, so Claude-only global instructions can be
 # added next to the import without Codex (which reads ~/.codex/AGENTS.md -> the same file) seeing them.
 # Cowork does not read ~/.claude/CLAUDE.md at all, so it is not a reason either way. An existing file is
-# left alone; a leftover symlink is removed first, because `>` would write through it into AGENTS.md.
+# kept and only the import line is added if missing; a leftover symlink is removed first, because
+# `>>` would write through it into AGENTS.md.
 [ -L ~/.claude/CLAUDE.md ] && rm ~/.claude/CLAUDE.md
-[ -f ~/.claude/CLAUDE.md ] || printf '@~/.agents/AGENTS.md\n' > ~/.claude/CLAUDE.md
+# Append rather than overwrite: an existing file may hold Claude-only instructions.
+# `grep -qxF` keeps the run idempotent; the newline guard avoids gluing onto a last line without one.
+[ -f ~/.claude/CLAUDE.md ] || : > ~/.claude/CLAUDE.md
+if ! grep -qxF '@~/.agents/AGENTS.md' ~/.claude/CLAUDE.md; then
+  [ ! -s ~/.claude/CLAUDE.md ] || [ -z "$(tail -c1 ~/.claude/CLAUDE.md)" ] || printf '\n' >> ~/.claude/CLAUDE.md
+  printf '@~/.agents/AGENTS.md\n' >> ~/.claude/CLAUDE.md
+fi
 mkdir -p ~/.claude/skills
 ln -sfn ~/github/hihats/dotfiles/.agents/skills/invest ~/.claude/skills/invest
 mkdir -p ~/.claude/rules
