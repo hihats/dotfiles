@@ -17,13 +17,37 @@ mkdir -p ~/.claude
 ln -sf ~/github/hihats/dotfiles/.claude/settings.json ~/.claude/settings.json
 mkdir -p ~/.agents
 ln -sf ~/github/hihats/dotfiles/.agents/AGENTS.md ~/.agents/AGENTS.md
+# ~/.claude/CLAUDE.md is a regular file, not a symlink, so Claude-only global instructions can be
+# added next to the import without Codex (which reads ~/.codex/AGENTS.md -> the same file) seeing them.
+# Cowork does not read ~/.claude/CLAUDE.md at all, so it is not a reason either way. An existing file is
+# kept and only the import line is added if missing; a leftover symlink is removed first, because
+# `>>` would write through it into AGENTS.md.
+[ -L ~/.claude/CLAUDE.md ] && rm ~/.claude/CLAUDE.md
+# Append rather than overwrite: an existing file may hold Claude-only instructions.
+# `grep -qxF` keeps the run idempotent; the newline guard avoids gluing onto a last line without one.
+[ -f ~/.claude/CLAUDE.md ] || : > ~/.claude/CLAUDE.md
+if ! grep -qxF '@~/.agents/AGENTS.md' ~/.claude/CLAUDE.md; then
+  [ ! -s ~/.claude/CLAUDE.md ] || [ -z "$(tail -c1 ~/.claude/CLAUDE.md)" ] || printf '\n' >> ~/.claude/CLAUDE.md
+  printf '@~/.agents/AGENTS.md\n' >> ~/.claude/CLAUDE.md
+fi
 mkdir -p ~/.claude/skills
-ln -sfn ~/github/hihats/dotfiles/.claude/skills/invest ~/.claude/skills/invest
+ln -sfn ~/github/hihats/dotfiles/.agents/skills/invest ~/.claude/skills/invest
 mkdir -p ~/.claude/rules
 ln -sf ~/github/hihats/dotfiles/.claude/rules/worktree.md ~/.claude/rules/worktree.md
-ln -sf ~/github/hihats/dotfiles/.claude/rules/claims.md ~/.claude/rules/claims.md
+ln -sf ~/github/hihats/dotfiles/.agents/rules/claims.md ~/.claude/rules/claims.md
 mkdir -p ~/.claude/hooks
 ln -sf ~/github/hihats/dotfiles/.claude/hooks/inject-review-practices.sh ~/.claude/hooks/inject-review-practices.sh
+
+# Codex CLI: same AGENTS.md as Claude; tool-neutral skills/rules live in .agents/
+# Sources live in codex/, not .codex/: Codex loads <repo>/.codex/ as a trusted project layer
+# on top of ~/.codex/, so the symlinked files would be read twice when working in this repo.
+mkdir -p ~/.codex/rules ~/.codex/instructions ~/.agents/skills
+ln -sf ~/github/hihats/dotfiles/.agents/AGENTS.md ~/.codex/AGENTS.md
+ln -sf ~/github/hihats/dotfiles/codex/config.toml ~/.codex/config.toml
+ln -sf ~/github/hihats/dotfiles/codex/hooks.json ~/.codex/hooks.json
+ln -sf ~/github/hihats/dotfiles/codex/rules/dotfiles.rules ~/.codex/rules/dotfiles.rules
+ln -sf ~/github/hihats/dotfiles/.agents/rules/claims.md ~/.codex/instructions/claims.md
+ln -sfn ~/github/hihats/dotfiles/.agents/skills/invest ~/.agents/skills/invest
 
 # Neovim
 mkdir -p ~/.config

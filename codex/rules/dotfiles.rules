@@ -1,0 +1,97 @@
+# Command policy for Codex CLI. The forbidden rules mirror the Bash deny list in
+# .claude/settings.json; the Claude allow list is NOT mirrored, because a Codex "allow"
+# runs the command outside the sandbox (official rules docs), whereas the sandbox already
+# runs workspace commands without prompting under approval_policy = "on-request".
+# No git subcommand is allowed. Index and ref writes already ask for escalation because .git is
+# read-only inside workspace-write; push does not need .git to reach the remote, so it is handled
+# separately below. A prefix rule cannot see what git will execute:
+# `git pull` takes a command (`--upload-pack='<cmd>; git-upload-pack' .`), `git switch` runs
+# post-checkout from a worktree-local `core.hooksPath` (husky), and `git add` runs `core.fsmonitor`
+# and `filter.<name>.clean` from config, where ~/.gitconfig is this checkout's .gitconfig and so
+# writable inside the sandbox. Allow is left to read-only gh subcommands.
+# Kept under codex/ rather than .codex/ so Codex does not also load it as a project layer here.
+# makesymlink.sh links this to ~/.codex/rules/dotfiles.rules (default.rules is left to the
+# TUI's "always allow" writes). Rules are prefix matches only: a flag placed after other
+# arguments (`git push origin --force`), a combined short flag (`git push -fu`) and a `+refspec`
+# are not caught by the forbidden rule; the Claude globs were wider. Global options also defeat
+# prefix rules (`git -C . push origin +HEAD:main` matches nothing), so the real guard for push is
+# `network_access = false` in config.toml: every push then needs an approved sandbox escalation.
+# The `prompt` rule on `git push` below only adds an explicit prompt for the plain form.
+# Reads of secrets (.env, credentials, ...) have no equivalent in sandbox_mode; see .agents/README.md.
+# Validate: codex execpolicy check --rules codex/rules/dotfiles.rules -- <command>
+# `match` / `not_match` are checked when the file loads, so a wrong rule fails at startup.
+
+# --- gh reads: run outside the sandbox without prompting ---
+prefix_rule(
+    pattern = ["gh", "pr", ["view", "list", "checks"]],
+    decision = "allow",
+    match = ["gh pr view 1", "gh pr list --state open", "gh pr checks 1"],
+    not_match = ["gh pr merge 1"],
+)
+prefix_rule(
+    pattern = ["gh", "issue", "view"],
+    decision = "allow",
+    match = ["gh issue view 1"],
+    not_match = ["gh issue close 1"],
+)
+prefix_rule(
+    pattern = ["gh", "search", "issues"],
+    decision = "allow",
+    match = ["gh search issues bug"],
+)
+
+# --- destructive or network commands: refuse outright ---
+prefix_rule(
+    pattern = ["sudo"],
+    decision = "forbidden",
+    justification = "No privilege escalation from an agent session",
+    match = ["sudo ls"],
+)
+prefix_rule(
+    pattern = ["rm", ["-rf", "-fr", "-r", "-R"]],
+    decision = "forbidden",
+    justification = "Recursive delete; remove files by hand instead",
+    match = ["rm -rf build", "rm -r build"],
+    not_match = ["rm build/out.txt"],
+)
+# Prefix matching cannot enumerate every recursive spelling (`rm --recursive`, `rm -v -r`),
+# and Codex's own dangerous-command check only flags `rm` with a force flag. So every other
+# rm asks first; the forbidden rule above still wins for the -r forms (strictest decision).
+prefix_rule(
+    pattern = ["rm"],
+    decision = "prompt",
+    match = ["rm build/out.txt", "rm --recursive build"],
+)
+prefix_rule(
+    pattern = ["chown"],
+    decision = "forbidden",
+    justification = "Ownership changes are never needed in project work",
+    match = ["chown -R me ."],
+)
+prefix_rule(
+    pattern = [["curl", "wget", "nc"]],
+    decision = "forbidden",
+    justification = "Network fetches go through the tool's own fetch, not the shell",
+    match = ["curl -s http://example.com", "wget http://example.com", "nc -l 8080"],
+)
+prefix_rule(
+    pattern = ["git", "branch", "-D"],
+    decision = "forbidden",
+    justification = "Force-delete of a branch loses unmerged work",
+    match = ["git branch -D topic"],
+    not_match = ["git branch -d topic"],
+)
+prefix_rule(
+    pattern = ["git", "push", ["-f", "--force", "--force-with-lease", "-d", "--delete", "--mirror", "--prune"]],
+    decision = "forbidden",
+    justification = "Force, delete, mirror and prune pushes rewrite or remove remote history",
+    match = ["git push -f origin main", "git push --force origin main", "git push --delete origin topic", "git push --mirror"],
+    not_match = ["git push origin main"],
+)
+# Why not forbid `-fu` / `+refspec` directly: prefix tokens are exact, so combined short flags and
+# refspecs cannot be enumerated. Prompt on every push instead; the forbidden rule above still wins.
+prefix_rule(
+    pattern = ["git", "push"],
+    decision = "prompt",
+    match = ["git push origin main", "git push -fu origin main", "git push origin +main"],
+)
