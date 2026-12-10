@@ -61,21 +61,21 @@ claude plugin list   # 2つが enabled なら OK
 
 | ファイル | 役割 |
 |---|---|
-| `codex/config.toml` | 承認ポリシー（`on-request`）、sandbox（`workspace-write`、ネットワーク有効）、`CLAUDE.md`しかないリポジトリ向けのフォールバック、MCP（context7） |
+| `codex/config.toml` | 承認ポリシー（`on-request`）、sandbox（`workspace-write`、ネットワーク無効）、`CLAUDE.md`しかないリポジトリ向けのフォールバック、MCP（context7） |
 | `codex/hooks.json` | `SessionStart`で`~/.codex/instructions/*.md`（共有ルール）を文脈に流す仕組み。iTerm2のSession Status連携（`cc-status --agent codex`、iTerm2 3.7.5以降）は入れていない |
 | `codex/rules/dotfiles.rules` | コマンドの許可/禁止。`.claude/settings.json`のBash denyを前方一致ルールに写したもの。allowはsandboxの外で実行される（Claudeのallowとは意味が違う）ので、`gh`の読み取り系にだけ付けている。`git`は`.git`が読み取り専用で毎回確認になるが、hookやfilterで任意コマンドを起動しうるのでallowしない。`codex execpolicy check --rules codex/rules/dotfiles.rules -- <コマンド>`で確認できる |
 
-`gh`を日常的に使うため、`[sandbox_workspace_write]`の`network_access = true`でコマンドのネットワーク接続を有効にしている。対象は`gh`以外のコマンドも含む。設定変更後は新しいCodexセッションを開始する。
+`[sandbox_workspace_write]`の`network_access`は`false`。`gh`の読み取り系はallow（sandbox外）なので影響せず、`git push`・`git fetch`・パッケージ導入などネットワークが要るコマンドは毎回エスカレーション確認になる。前方一致ルールでは`git -C . push origin +HEAD:main`のようにグローバルオプションを前に置いた形を拾えないので、pushの歯止めはこの設定に置く。設定変更後は新しいCodexセッションを開始する。
 
 Claude Codeとの差分:
 - hookは初回起動時に`/hooks`で信頼（trust）する必要がある
 - `.claude/rules/`相当の仕組みがないため、共有ルールはhookで注入する。Claude固有の`worktree.md`はCodexには渡らない
 - `Read`/`Edit`のdeny（`.env`や認証情報）に相当する設定が`sandbox_mode`方式にはない。AGENTS.mdで指示するにとどまる
-- 前方一致ルールなので、`git push origin --force`のようにフラグが後ろに来る形は禁止できない。ネットワークは有効なので、この形を通信制限で止めることもできない
+- 前方一致ルールなので、`git push origin --force`のようにフラグが後ろに来る形は禁止できない。ネットワークを切ってあるので、この形もエスカレーション確認で止まる
 - `git pull`はallowにしていない。`--upload-pack=`で任意コマンドをsandbox外で実行できるため。pullは`.git`への書き込みで毎回エスカレーション確認になる
 - `git switch`もallowにしていない。post-checkout hookを起動し、`core.hooksPath`が作業ツリー内を指すリポジトリ（husky等）ではsandbox内で編集したhookがsandbox外で動くため。ブランチ切替は`.git`への書き込みでエスカレーション確認になる
 - `git add`もallowにしていない。`core.fsmonitor`や`filter.<name>.clean`を設定から起動し、`~/.gitconfig`がこのリポジトリへのsymlinkなのでsandbox内で設定を書けるため
-- `git push`は毎回確認にしている。前方一致では`-fu`のような組み合わせフラグや`+refspec`のforce pushを禁止に列挙しきれず、`network_access = true`だとsandbox内からリモートに届くため
+- `git push`は毎回確認にしている。前方一致では`-fu`のような組み合わせフラグや`+refspec`のforce pushを禁止に列挙しきれず、ネットワークを切る前はsandbox内からリモートに届いていたため。今は明示の確認を1段足す役割
 - `rm`は`-r`系を禁止し、それ以外（`--recursive`を含む）は毎回確認にしている。前方一致では再帰フラグを列挙しきれず、Codex本体の危険コマンド判定も`-f`付きの`rm`しか見ないため
 - Claude Codeのプラグイン（meta-review, ocp-guard）はCodexでは動かない
 - Codexは`config.toml`に自分でも書き込む（プロジェクトのtrust、`codex mcp add`）。symlink先のこのリポジトリに差分が出るのは想定内

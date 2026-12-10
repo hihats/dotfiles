@@ -2,8 +2,9 @@
 # .claude/settings.json; the Claude allow list is NOT mirrored, because a Codex "allow"
 # runs the command outside the sandbox (official rules docs), whereas the sandbox already
 # runs workspace commands without prompting under approval_policy = "on-request".
-# No git subcommand is allowed, even though .git is read-only inside workspace-write and every
-# git write therefore asks for escalation: a prefix rule cannot see what git will execute.
+# No git subcommand is allowed. Index and ref writes already ask for escalation because .git is
+# read-only inside workspace-write; push does not need .git to reach the remote, so it is handled
+# separately below. A prefix rule cannot see what git will execute:
 # `git pull` takes a command (`--upload-pack='<cmd>; git-upload-pack' .`), `git switch` runs
 # post-checkout from a worktree-local `core.hooksPath` (husky), and `git add` runs `core.fsmonitor`
 # and `filter.<name>.clean` from config, where ~/.gitconfig is this checkout's .gitconfig and so
@@ -12,9 +13,11 @@
 # makesymlink.sh links this to ~/.codex/rules/dotfiles.rules (default.rules is left to the
 # TUI's "always allow" writes). Rules are prefix matches only: a flag placed after other
 # arguments (`git push origin --force`), a combined short flag (`git push -fu`) and a `+refspec`
-# are not caught by the forbidden rule; the Claude globs were wider. The `prompt` rule on
-# `git push` below is the guard for those forms.
-# Reads of secrets (.env, credentials, ...) have no equivalent in sandbox_mode; see README.
+# are not caught by the forbidden rule; the Claude globs were wider. Global options also defeat
+# prefix rules (`git -C . push origin +HEAD:main` matches nothing), so the real guard for push is
+# `network_access = false` in config.toml: every push then needs an approved sandbox escalation.
+# The `prompt` rule on `git push` below only adds an explicit prompt for the plain form.
+# Reads of secrets (.env, credentials, ...) have no equivalent in sandbox_mode; see .agents/README.md.
 # Validate: codex execpolicy check --rules codex/rules/dotfiles.rules -- <command>
 # `match` / `not_match` are checked when the file loads, so a wrong rule fails at startup.
 

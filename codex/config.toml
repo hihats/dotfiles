@@ -10,7 +10,7 @@ model = "gpt-6.1-sol"
 model_reasoning_effort = "medium"
 
 [sandbox_workspace_write]
-network_access = true
+network_access = false
 
 [tui]
 vim_mode_default = true
