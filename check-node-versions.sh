@@ -38,9 +38,14 @@ require_tools() {
   done
 }
 
-fetch_json() { # $1=url $2=dest
+fetch_json() { # $1=url $2=dest $3=jq predicate the document must satisfy
   if ! curl -fsSL --max-time 30 "$1" -o "$2"; then
     echo "ERROR: failed to fetch $1" >&2
+    exit 2
+  fi
+  # 200 で HTML が返る（プロキシ・captive portal）と後段の jq が空を返して OK 判定に化けるので、ここで止める
+  if ! jq -e "$3" "$2" >/dev/null 2>&1; then
+    echo "ERROR: unexpected content from $1 (not the expected JSON)" >&2
     exit 2
   fi
 }
@@ -57,7 +62,10 @@ load_node_build_definitions() {
 discover_homebrew() {
   command -v brew >/dev/null || return 0
   HOMEBREW_NO_AUTO_UPDATE=1 brew list --versions 2>/dev/null |
-    awk '$1 ~ /^node(@[0-9]+)?$/ { for (i = 2; i <= NF; i++) printf "homebrew:%s\t%s\tbrew formula %s\n", $1, $i, $1 }'
+    awk '$1 ~ /^node(@[0-9]+)?$/ {
+      # 26.13.0_1 の _1 は Homebrew 側のリビジョンで Node の版ではない
+      for (i = 2; i <= NF; i++) { v = $i; sub(/_[0-9]+$/, "", v); printf "homebrew:%s\t%s\tbrew formula %s\n", $1, v, $1 }
+    }'
 }
 
 discover_nodenv() {
@@ -206,9 +214,16 @@ print_actions() { # $1=judged tsv
     case "$status" in
       NEEDS_UPDATE) remediation_for_update "$src" "$ver" "$fixed" "$loc" ;;
       EOL) printf -- '- %s %s (%s): line %s.x ended %s, move to a supported line (see https://github.com/nodejs/release#release-schedule)\n' "$src" "$ver" "$loc" "${ver%%.*}" "$end" ;;
-      UNRESOLVED) printf -- '- %s pins "%s" (not an exact x.y.z), check manually\n' "$loc" "$ver" ;;
+      UNRESOLVED | UNKNOWN) printf -- '- %s has "%s" (%s), check manually\n' "$loc" "$ver" "$(manual_check_reason "$status")" ;;
     esac
   done <"$1"
+}
+
+manual_check_reason() { # $1=status
+  case "$1" in
+    UNRESOLVED) echo "not an exact x.y.z" ;;
+    *) echo "no such release line in index.json" ;;
+  esac
 }
 
 count_status() { # $1=judged tsv $2..=statuses
@@ -233,8 +248,8 @@ print_bundled_info() {
 
 main() {
   require_tools curl jq
-  fetch_json "$RELEASE_INDEX_URL" "$INDEX_JSON"
-  fetch_json "$SCHEDULE_URL" "$SCHEDULE_JSON"
+  fetch_json "$RELEASE_INDEX_URL" "$INDEX_JSON" 'type == "array" and length > 0 and (.[0] | has("version"))'
+  fetch_json "$SCHEDULE_URL" "$SCHEDULE_JSON" 'type == "object" and length > 0'
   load_node_build_definitions
 
   local judged="$WORKDIR/judged.tsv"
@@ -251,7 +266,7 @@ main() {
   render_table "$judged"
   echo
   echo "== Actions (not executed) =="
-  if [ "$(count_status "$judged" NEEDS_UPDATE EOL UNRESOLVED)" -eq 0 ]; then
+  if [ "$(count_status "$judged" NEEDS_UPDATE EOL UNRESOLVED UNKNOWN)" -eq 0 ]; then
     echo "- none"
   fi
   print_actions "$judged"
