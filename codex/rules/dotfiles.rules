@@ -2,27 +2,23 @@
 # .claude/settings.json; the Claude allow list is NOT mirrored, because a Codex "allow"
 # runs the command outside the sandbox (official rules docs), whereas the sandbox already
 # runs workspace commands without prompting under approval_policy = "on-request".
-# Allow is therefore reserved for commands the sandbox blocks: .git is read-only inside
-# workspace-write, so git/gh writes would otherwise prompt for escalation every time.
-# Even then, only subcommands that cannot take a command as an argument: `git pull` is not
-# allowed because `--upload-pack='<cmd>; git-upload-pack' .` runs <cmd> outside the sandbox.
-# Nor subcommands that run repository hooks: `git switch` runs post-checkout, which a repo can
-# point into the worktree via `core.hooksPath` (husky), where the agent can edit it inside the sandbox.
+# No git subcommand is allowed, even though .git is read-only inside workspace-write and every
+# git write therefore asks for escalation: a prefix rule cannot see what git will execute.
+# `git pull` takes a command (`--upload-pack='<cmd>; git-upload-pack' .`), `git switch` runs
+# post-checkout from a worktree-local `core.hooksPath` (husky), and `git add` runs `core.fsmonitor`
+# and `filter.<name>.clean` from config, where ~/.gitconfig is this checkout's .gitconfig and so
+# writable inside the sandbox. Allow is left to read-only gh subcommands.
 # Kept under codex/ rather than .codex/ so Codex does not also load it as a project layer here.
 # makesymlink.sh links this to ~/.codex/rules/dotfiles.rules (default.rules is left to the
-# TUI's "always allow" writes). Rules are prefix matches only, so a flag placed after other
-# arguments (e.g. `git push origin --force`) is not caught here; the Claude globs were wider.
+# TUI's "always allow" writes). Rules are prefix matches only: a flag placed after other
+# arguments (`git push origin --force`), a combined short flag (`git push -fu`) and a `+refspec`
+# are not caught by the forbidden rule; the Claude globs were wider. The `prompt` rule on
+# `git push` below is the guard for those forms.
 # Reads of secrets (.env, credentials, ...) have no equivalent in sandbox_mode; see README.
 # Validate: codex execpolicy check --rules codex/rules/dotfiles.rules -- <command>
 # `match` / `not_match` are checked when the file loads, so a wrong rule fails at startup.
 
-# --- commands the sandbox would block (.git writes): run outside it without prompting ---
-prefix_rule(
-    pattern = ["git", "add"],
-    decision = "allow",
-    match = ["git add -A"],
-    not_match = ["git commit -m x", "git pull --rebase", "git switch -c topic"],
-)
+# --- gh reads: run outside the sandbox without prompting ---
 prefix_rule(
     pattern = ["gh", "pr", ["view", "list", "checks"]],
     decision = "allow",
@@ -88,4 +84,11 @@ prefix_rule(
     justification = "Force, delete, mirror and prune pushes rewrite or remove remote history",
     match = ["git push -f origin main", "git push --force origin main", "git push --delete origin topic", "git push --mirror"],
     not_match = ["git push origin main"],
+)
+# Why not forbid `-fu` / `+refspec` directly: prefix tokens are exact, so combined short flags and
+# refspecs cannot be enumerated. Prompt on every push instead; the forbidden rule above still wins.
+prefix_rule(
+    pattern = ["git", "push"],
+    decision = "prompt",
+    match = ["git push origin main", "git push -fu origin main", "git push origin +main"],
 )

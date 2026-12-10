@@ -63,7 +63,7 @@ claude plugin list   # 2つが enabled なら OK
 |---|---|
 | `codex/config.toml` | 承認ポリシー（`on-request`）、sandbox（`workspace-write`、ネットワーク有効）、`CLAUDE.md`しかないリポジトリ向けのフォールバック、MCP（context7） |
 | `codex/hooks.json` | `SessionStart`で`~/.codex/instructions/*.md`（共有ルール）を文脈に流す仕組み。iTerm2のSession Status連携（`cc-status --agent codex`、iTerm2 3.7.5以降）は入れていない |
-| `codex/rules/dotfiles.rules` | コマンドの許可/禁止。`.claude/settings.json`のBash denyを前方一致ルールに写したもの。allowはsandboxの外で実行される（Claudeのallowとは意味が違う）ので、`.git`への書き込みで確認が要る`git`と`gh`の一部にだけ付けている。`codex execpolicy check --rules codex/rules/dotfiles.rules -- <コマンド>`で確認できる |
+| `codex/rules/dotfiles.rules` | コマンドの許可/禁止。`.claude/settings.json`のBash denyを前方一致ルールに写したもの。allowはsandboxの外で実行される（Claudeのallowとは意味が違う）ので、`gh`の読み取り系にだけ付けている。`git`は`.git`が読み取り専用で毎回確認になるが、hookやfilterで任意コマンドを起動しうるのでallowしない。`codex execpolicy check --rules codex/rules/dotfiles.rules -- <コマンド>`で確認できる |
 
 `gh`を日常的に使うため、`[sandbox_workspace_write]`の`network_access = true`でコマンドのネットワーク接続を有効にしている。対象は`gh`以外のコマンドも含む。設定変更後は新しいCodexセッションを開始する。
 
@@ -74,6 +74,8 @@ Claude Codeとの差分:
 - 前方一致ルールなので、`git push origin --force`のようにフラグが後ろに来る形は禁止できない。ネットワークは有効なので、この形を通信制限で止めることもできない
 - `git pull`はallowにしていない。`--upload-pack=`で任意コマンドをsandbox外で実行できるため。pullは`.git`への書き込みで毎回エスカレーション確認になる
 - `git switch`もallowにしていない。post-checkout hookを起動し、`core.hooksPath`が作業ツリー内を指すリポジトリ（husky等）ではsandbox内で編集したhookがsandbox外で動くため。ブランチ切替は`.git`への書き込みでエスカレーション確認になる
+- `git add`もallowにしていない。`core.fsmonitor`や`filter.<name>.clean`を設定から起動し、`~/.gitconfig`がこのリポジトリへのsymlinkなのでsandbox内で設定を書けるため
+- `git push`は毎回確認にしている。前方一致では`-fu`のような組み合わせフラグや`+refspec`のforce pushを禁止に列挙しきれず、`network_access = true`だとsandbox内からリモートに届くため
 - `rm`は`-r`系を禁止し、それ以外（`--recursive`を含む）は毎回確認にしている。前方一致では再帰フラグを列挙しきれず、Codex本体の危険コマンド判定も`-f`付きの`rm`しか見ないため
 - Claude Codeのプラグイン（meta-review, ocp-guard）はCodexでは動かない
 - Codexは`config.toml`に自分でも書き込む（プロジェクトのtrust、`codex mcp add`）。symlink先のこのリポジトリに差分が出るのは想定内
