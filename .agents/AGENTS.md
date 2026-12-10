@@ -41,6 +41,9 @@ This file provides guidance to Code Agents (Claude Code, Codex CLI) when working
 - Leave uv's Python to uv's own managed installations; do not set `python-preference`, `uv python pin --global`, or `uv python install --default`
 - When creating a uv project, add `.envrc` containing `layout uv` (defined in `.config/direnv/direnvrc`) so bare `python` resolves to `.venv` instead of a pyenv shim
 
+### Node
+- Homebrew `node` is the global Node; nodenv serves only directories with a `.node-version`. They coexist by design — keep `nodenv global` at `system` and do not propose replacing one with the other
+
 ## Tool-specific rules
 - Shared rules (tool-neutral, e.g. `claims.md` on separating code / record / inference) live in this repo's `.agents/rules/`. Claude Code reads them through symlinks in `~/.claude/rules/`; Codex has no rules directory, so a `SessionStart` hook prints `~/.codex/instructions/*.md` (symlinks to the same files) into context
 - Claude Code: tool-specific instructions live in `~/.claude/rules/` (managed in this repo's `.claude/rules/`), e.g. `worktree.md` for when to use `EnterWorktree` vs `git worktree add`. They load every session alongside this file
