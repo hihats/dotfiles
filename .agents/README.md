@@ -1,6 +1,6 @@
 # コーディングエージェントの設定
 
-Claude Code と Codex CLI の設定・運用メモ。人向けの詳細はここ、AI が判断に使う要点は [AGENTS.md](AGENTS.md)。
+Claude Code と Codex CLI の設定・運用について
 
 ## 配置とsymlink
 
