@@ -1,7 +1,125 @@
 {
-  "cleanupPeriodDays": 100,
-  "permissions": {
-    "allow": [
+  "alwaysThinkingEnabled" : true,
+  "cleanupPeriodDays" : 100,
+  "disableBypassPermissionsMode" : true,
+  "editorMode" : "vim",
+  "enabledPlugins" : {
+    "meta-review@hihats" : true,
+    "ocp-guard@hihats" : true
+  },
+  "extraKnownMarketplaces" : {
+    "hihats" : {
+      "source" : {
+        "repo" : "hihats\/claude-plugins",
+        "source" : "github"
+      }
+    }
+  },
+  "hooks" : {
+    "Notification" : [
+      {
+        "hooks" : [
+          {
+            "command" : "\"$HOME\/.config\/iterm2\/it2\" handle-agent-hook",
+            "type" : "command"
+          }
+        ]
+      }
+    ],
+    "PermissionRequest" : [
+      {
+        "hooks" : [
+          {
+            "command" : "\"$HOME\/.config\/iterm2\/it2\" handle-agent-hook",
+            "type" : "command"
+          }
+        ]
+      }
+    ],
+    "PostToolUse" : [
+      {
+        "hooks" : [
+          {
+            "command" : "\"$HOME\/.config\/iterm2\/it2\" handle-agent-hook",
+            "type" : "command"
+          }
+        ]
+      }
+    ],
+    "PreToolUse" : [
+      {
+        "hooks" : [
+          {
+            "command" : "\"$HOME\/.config\/iterm2\/it2\" handle-agent-hook",
+            "type" : "command"
+          }
+        ]
+      }
+    ],
+    "SessionEnd" : [
+      {
+        "hooks" : [
+          {
+            "command" : "\"$HOME\/.config\/iterm2\/it2\" handle-agent-hook",
+            "type" : "command"
+          }
+        ]
+      }
+    ],
+    "SessionStart" : [
+      {
+        "hooks" : [
+          {
+            "command" : "\"$HOME\/.config\/iterm2\/it2\" handle-agent-hook",
+            "type" : "command"
+          }
+        ]
+      }
+    ],
+    "Stop" : [
+      {
+        "hooks" : [
+          {
+            "command" : "\"$HOME\/.config\/iterm2\/it2\" handle-agent-hook",
+            "type" : "command"
+          }
+        ]
+      }
+    ],
+    "StopFailure" : [
+      {
+        "hooks" : [
+          {
+            "command" : "\"$HOME\/.config\/iterm2\/it2\" handle-agent-hook",
+            "type" : "command"
+          }
+        ]
+      }
+    ],
+    "SubagentStop" : [
+      {
+        "hooks" : [
+          {
+            "command" : "\"$HOME\/.config\/iterm2\/it2\" handle-agent-hook",
+            "type" : "command"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit" : [
+      {
+        "hooks" : [
+          {
+            "command" : "\"$HOME\/.config\/iterm2\/it2\" handle-agent-hook",
+            "type" : "command"
+          }
+        ]
+      }
+    ]
+  },
+  "model" : "fable",
+  "permissions" : {
+    "allow" : [
       "Bash(ls:*)",
       "Bash(cp:*)",
       "Bash(mkdir:*)",
@@ -19,64 +137,64 @@
       "Bash(gh search issues:*)",
       "Bash(gh issue view:*)",
       "Bash(claude mcp:*)",
-      "Bash(curl -s http://0.0.0.0:8080/)",
+      "Bash(curl -s http:\/\/0.0.0.0:8080\/)",
       "WebFetch(domain:docs.anthropic.com)",
       "WebFetch(domain:raw.githubusercontent.com)",
       "WebFetch(domain:github.com)"
     ],
-    "deny": [
+    "deny" : [
       "Read(.env*)",
       "Edit(.env*)",
-      "Read(**/.env*)",
-      "Edit(**/.env*)",
+      "Read(**\/.env*)",
+      "Edit(**\/.env*)",
       "Read(.credential*)",
       "Edit(.credential*)",
       "Read(*.credential*)",
       "Edit(*.credential*)",
-      "Read(**/.credential*)",
-      "Edit(**/.credential*)",
-      "Read(**/*.credential*)",
-      "Edit(**/*.credential*)",
+      "Read(**\/.credential*)",
+      "Edit(**\/.credential*)",
+      "Read(**\/*.credential*)",
+      "Edit(**\/*.credential*)",
       "Read(.secret*)",
       "Edit(.secret*)",
       "Read(*.secret*)",
       "Edit(*.secret*)",
-      "Read(**/.secret*)",
-      "Edit(**/.secret*)",
-      "Read(**/*.secret*)",
-      "Edit(**/*.secret*)",
+      "Read(**\/.secret*)",
+      "Edit(**\/.secret*)",
+      "Read(**\/*.secret*)",
+      "Edit(**\/*.secret*)",
       "Read(master.key*)",
       "Edit(master.key*)",
-      "Read(**/master.key*)",
-      "Edit(**/master.key*)",
-      "Read(~/.aws/**)",
-      "Edit(~/.aws/**)",
-      "Read(**/.aws/**)",
-      "Edit(**/.aws/**)",
-      "Read(~/.ssh/**)",
-      "Edit(~/.ssh/**)",
-      "Read(**/.ssh/**)",
-      "Edit(**/.ssh/**)",
-      "Read(secrets/**)",
-      "Edit(secrets/**)",
-      "Read(**/secrets/**)",
-      "Edit(**/secrets/**)",
-      "Read(credentials/**)",
-      "Edit(credentials/**)",
-      "Read(**/credentials/**)",
-      "Edit(**/credentials/**)",
-      "Read(log/**)",
-      "Edit(log/**)",
-      "Read(**/log/**)",
-      "Edit(**/log/**)",
-      "Read(tmp/**)",
-      "Edit(tmp/**)",
-      "Read(**/tmp/**)",
-      "Edit(**/tmp/**)",
-      "Read(.git/**)",
-      "Edit(.git/**)",
-      "Read(**/.git/**)",
-      "Edit(**/.git/**)",
+      "Read(**\/master.key*)",
+      "Edit(**\/master.key*)",
+      "Read(~\/.aws\/**)",
+      "Edit(~\/.aws\/**)",
+      "Read(**\/.aws\/**)",
+      "Edit(**\/.aws\/**)",
+      "Read(~\/.ssh\/**)",
+      "Edit(~\/.ssh\/**)",
+      "Read(**\/.ssh\/**)",
+      "Edit(**\/.ssh\/**)",
+      "Read(secrets\/**)",
+      "Edit(secrets\/**)",
+      "Read(**\/secrets\/**)",
+      "Edit(**\/secrets\/**)",
+      "Read(credentials\/**)",
+      "Edit(credentials\/**)",
+      "Read(**\/credentials\/**)",
+      "Edit(**\/credentials\/**)",
+      "Read(log\/**)",
+      "Edit(log\/**)",
+      "Read(**\/log\/**)",
+      "Edit(**\/log\/**)",
+      "Read(tmp\/**)",
+      "Edit(tmp\/**)",
+      "Read(**\/tmp\/**)",
+      "Edit(**\/tmp\/**)",
+      "Read(.git\/**)",
+      "Edit(.git\/**)",
+      "Read(**\/.git\/**)",
+      "Edit(**\/.git\/**)",
       "Bash(git push -f:*)",
       "Bash(git push *--force*)",
       "Bash(git push * -f*)",
@@ -95,23 +213,7 @@
       "Bash(chown:*)"
     ]
   },
-  "model": "fable",
-  "enabledPlugins": {
-    "meta-review@hihats": true,
-    "ocp-guard@hihats": true
-  },
-  "extraKnownMarketplaces": {
-    "hihats": {
-      "source": {
-        "source": "github",
-        "repo": "hihats/claude-plugins"
-      }
-    }
-  },
-  "alwaysThinkingEnabled": true,
-  "tui": "default",
-  "editorMode": "vim",
-  "verbose": true,
-  "remoteControlAtStartup": true,
-  "disableBypassPermissionsMode": true
+  "remoteControlAtStartup" : true,
+  "tui" : "default",
+  "verbose" : true
 }
