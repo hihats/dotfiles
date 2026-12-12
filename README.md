@@ -210,6 +210,13 @@ Node.jsのセキュリティリリース（[公式アナウンス](https://nodej
 ./check-node-versions.sh 22.23.4 26.7.0  # 任意のバージョンを追加で判定
 ```
 
+このリポジトリをcloneしていない人は[hihats/homebrew-tap](https://github.com/hihats/homebrew-tap)から入れる（コマンド名は`check-node-versions`）。スクリプト単体はMIT（ファイル先頭のSPDX表示）。
+
+```bash
+brew tap hihats/tap
+brew install hihats/tap/check-node-versions   # 完全修飾名ならこのformulaだけが信頼される
+```
+
 点検対象: Homebrewの`node`/`node@N`、`~/.nodenv/versions`、PATH上のその他のnode、asdfの`nodejs`、`~/github`配下（深さ3）の`.node-version`/`.nvmrc`/`.tool-versions`。Cursor同梱やuvキャッシュ内のnodeはアプリ側が更新するので参考表示のみ。
 
 判定は[nodejs.org/dist/index.json](https://nodejs.org/dist/index.json)の`security`フラグと[リリーススケジュール](https://github.com/nodejs/Release/blob/main/schedule.json)に基づく。
