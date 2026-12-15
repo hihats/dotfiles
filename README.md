@@ -161,13 +161,50 @@ ensure_installed = {
 ---
 
 ### Ruby Env
-基本はDockerで開発するが、ローカルでちょっとしたスクリプトを動かすケースなど
-```bash
-rbenv global 2.2.0
-rbenv rehash
+基本はDockerで開発するが、ローカルでちょっとしたスクリプトを動かすケースのためにrbenvで入れる。グローバルは`~/.rbenv/version`（`rbenv global`）で決め、Homebrewの`ruby`は使わない。`/usr/bin/ruby`はApple同梱（2.6系）でOSが更新するものなので触らない。
 
+```bash
+rbenv install 3.3.14
+rbenv global 3.3.14
 rbenv exec gem install bundler
 ```
+
+#### セキュリティリリース時の点検
+Rubyのセキュリティリリース（[公式ニュース](https://www.ruby-lang.org/en/news/)）が出たら、このMac上のRuby実体とピン留めをまとめて点検する。Node版（[Node Env](#node-env)）と同じ使い勝手。
+
+```bash
+./check-ruby-versions.sh                 # このMacの実体と ~/github 配下のピンを点検
+./check-ruby-versions.sh 3.3.9 4.0.9     # 任意のバージョンを追加で判定
+```
+
+このリポジトリをcloneしていない人は[hihats/homebrew-tap](https://github.com/hihats/homebrew-tap)から入れる（コマンド名は`check-ruby-versions`）。
+
+```bash
+brew tap hihats/tap
+brew install hihats/tap/check-ruby-versions
+```
+
+点検対象: Homebrewの`ruby`/`ruby@N.N`、`~/.rbenv/versions`、PATH上のその他のruby、asdfの`ruby`、`~/github`配下（深さ3）の`.ruby-version`/`.tool-versions`/`Gemfile`の`ruby "x.y.z"`。`/usr/bin/ruby`はAppleが更新するので参考表示のみ。
+
+判定は[www.ruby-lang.org](https://github.com/ruby/www.ruby-lang.org)の`_data/releases.yml`（リリース一覧）と`_data/branches.yml`（系列の保守状況）に基づく。Nodeの`index.json`と違いリリース一覧にセキュリティリリースのフラグが無いので、手元より新しい同系列のリリース告知を取得し、本文が「security fix」「vulnerabilit」「CVE-」のいずれかを含めばセキュリティリリースとみなす。告知の取得は手元より新しいリリースの分だけ（通常1〜5件、全体で3秒程度）。
+
+| STATUS | 意味 | exit code |
+| --- | --- | --- |
+| OK | 系列の最新 | 0 |
+| OUTDATED | 最新ではないが、手元より新しいセキュリティリリースは無い | 0 |
+| NEEDS_UPDATE | 手元より新しいセキュリティリリースがある（`SECURITY_FIX`列がその版） | 1 |
+| EOL | 系列の保守が終了（`LATEST`/`SECURITY_FIX`は出さない。同系列に上げても解決しないため） | 1 |
+| UNRESOLVED | `4.1.0-preview2`や`~> 3.3`など x.y.z 形式でないピン。手で確認 | 0 |
+| UNKNOWN | その系列が`releases.yml`に無い（typoや未リリース）。手で確認 | 0 |
+
+`LINE_EOL`の`~`付きは`expected_eol_date`（予定）。スクリプトは修復しない。末尾の`Actions`に出るコマンドを確認して実行する。
+
+```bash
+brew upgrade ruby-build               # rbenvが新しい版を知らない（definition not found）とき
+rbenv install 3.3.14                  # ピン留めされた系列の修正版
+```
+
+EOL系列をピン留めしているプロジェクトは、そのリポジトリ側で`.ruby-version`を保守中の系列へ更新する必要がある。
 
 ### Python Env
 pyenvとuvを併用する。役割は分けてあり、片方がもう片方を置き換えることはない。
