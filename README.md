@@ -186,7 +186,7 @@ brew install hihats/tap/check-ruby-versions
 
 点検対象: Homebrewの`ruby`/`ruby@N.N`、`~/.rbenv/versions`、PATH上のその他のruby、asdfの`ruby`、`~/github`配下（深さ3）の`.ruby-version`/`.tool-versions`/`Gemfile`の`ruby "x.y.z"`。`/usr/bin/ruby`はAppleが更新するので参考表示のみ。
 
-判定は[www.ruby-lang.org](https://github.com/ruby/www.ruby-lang.org)の`_data/releases.yml`（リリース一覧）と`_data/branches.yml`（系列の保守状況）に基づく。Nodeの`index.json`と違いリリース一覧にセキュリティリリースのフラグが無いので、手元より新しい同系列のリリース告知を取得し、本文が「security fix」「vulnerabilit」「CVE-」のいずれかを含めばセキュリティリリースとみなす。告知の取得は手元より新しいリリースの分だけ（通常1〜5件、全体で3秒程度）。
+判定は[www.ruby-lang.org](https://github.com/ruby/www.ruby-lang.org)の`_data/releases.yml`（リリース一覧）と`_data/branches.yml`（系列の保守状況）に基づく。Nodeの`index.json`と違いリリース一覧にセキュリティリリースのフラグが無いので、手元より新しい同系列のリリース告知を取得し、本文が「security fix」「vulnerabilit」「CVE-」のいずれかを含めばセキュリティリリースとみなす。告知の取得は手元より新しいリリースの分だけ（通常1〜5件、全体で3秒程度）。告知が取得できない、または該当バージョンの告知でない（プロキシやログイン画面が返る）場合は exit 2 で止まり、OK/OUTDATED には化けない。
 
 | STATUS | 意味 | exit code |
 | --- | --- | --- |
@@ -195,16 +195,17 @@ brew install hihats/tap/check-ruby-versions
 | NEEDS_UPDATE | 手元より新しいセキュリティリリースがある（`SECURITY_FIX`列がその版） | 1 |
 | EOL | 系列の保守が終了（`LATEST`/`SECURITY_FIX`は出さない。同系列に上げても解決しないため） | 1 |
 | UNRESOLVED | `4.1.0-preview2`や`~> 3.3`など x.y.z 形式でないピン。手で確認 | 0 |
-| UNKNOWN | その系列が`releases.yml`に無い（typoや未リリース）。手で確認 | 0 |
+| UNKNOWN | その系列、またはそのバージョンが`releases.yml`に無い（typoや未リリース）。手で確認 | 0 |
 
 `LINE_EOL`の`~`付きは`expected_eol_date`（予定）。スクリプトは修復しない。末尾の`Actions`に出るコマンドを確認して実行する。
 
 ```bash
 brew upgrade ruby-build               # rbenvが新しい版を知らない（definition not found）とき
 rbenv install 3.3.14                  # ピン留めされた系列の修正版
+rbenv global 3.3.14                   # ~/.rbenv/version が旧版を指しているとき（Actionsに出る）
 ```
 
-EOL系列をピン留めしているプロジェクトは、そのリポジトリ側で`.ruby-version`を保守中の系列へ更新する必要がある。
+EOL系列をピン留めしているプロジェクトは、そのリポジトリ側で点検が報告したピンファイル（`.ruby-version`・`.tool-versions`・`Gemfile`）を保守中の系列へ更新する必要がある。
 
 ### Python Env
 pyenvとuvを併用する。役割は分けてあり、片方がもう片方を置き換えることはない。

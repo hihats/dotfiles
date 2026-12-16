@@ -14,7 +14,7 @@
 # Exit:
 #   0 = 全て OK / OUTDATED（非セキュリティ更新のみ）
 #   1 = NEEDS_UPDATE か EOL が1件以上
-#   2 = 前提ツール不足またはリリース情報の取得失敗
+#   2 = 前提ツール不足、リリース情報または告知の取得失敗
 
 set -euo pipefail
 
@@ -23,7 +23,9 @@ RELEASES_URL="${RUBY_RELEASES_URL:-https://raw.githubusercontent.com/ruby/www.ru
 NEWS_BASE="${RUBY_NEWS_BASE:-https://www.ruby-lang.org}"
 PROJECT_ROOT="${RUBY_CHECK_PROJECT_ROOT:-$HOME/github}"
 RBENV_ROOT="${RBENV_ROOT:-$HOME/.rbenv}"
+ASDF_DIR="${ASDF_DATA_DIR:-$HOME/.asdf}"
 SYSTEM_RUBY=/usr/bin/ruby
+SYSTEM_RUBY_REAL="" # main で解決する。/usr/bin/ruby は Ruby.framework 配下の実体を exec するスタブなので、パス比較には実体が要る
 TODAY="$(date +%Y-%m-%d)"
 
 WORKDIR="$(mktemp -d)"
@@ -78,6 +80,11 @@ ruby_version_of() { # $1=ruby binary
   "$1" --version 2>/dev/null | awk '{ print $2 }' | sed -E 's/p[0-9]+$//'
 }
 
+ruby_executable_of() { # $1=ruby binary or shim -> path of the interpreter it actually runs
+  # realpath では shim（rbenv/asdf のスクリプト）が shim 自身に解決され、どの Ruby を選んだか分からない
+  "$1" -e 'puts RbConfig.ruby' 2>/dev/null
+}
+
 discover_homebrew() {
   command -v brew >/dev/null || return 0
   HOMEBREW_NO_AUTO_UPDATE=1 brew list --versions 2>/dev/null |
@@ -92,26 +99,48 @@ discover_rbenv() {
   [ -d "$dir" ] || return 0
   for v in "$dir"/*/; do
     [ -d "$v" ] || continue
-    printf 'rbenv\t%s\t%s\n' "$(basename "$v")" "$v"
+    printf 'rbenv\t%s\t%s\n' "$(rbenv_version_name "$v")" "$v"
   done
 }
 
+rbenv_version_name() { # $1=version dir -> x.y.z
+  # versions/ 直下はシンボリックリンクでもよい（rbenv README）ので、名前が版でなければ実体に聞く
+  local name v
+  name="$(basename "$1")"
+  if is_exact_version "$name"; then echo "$name"; return 0; fi
+  v="$(ruby_version_of "$1/bin/ruby")"
+  echo "${v:-$name}"
+}
+
 discover_path() {
-  # Homebrew / rbenv 配下に解決される ruby は上の2関数で数え、Apple 同梱は参考表示に回すので除外し、
+  # Homebrew / rbenv / asdf 配下に解決される ruby は他の関数で数え、Apple 同梱は参考表示に回すので除外し、
   # それ以外の経路（手動配置など）だけを拾う
   local bin ver real
   while IFS= read -r bin; do
-    real="$(realpath "$bin" 2>/dev/null || echo "$bin")"
+    real="$(ruby_executable_of "$bin")" || continue
     is_managed_path "$real" && continue
     ver="$(ruby_version_of "$bin")" || continue
     printf 'PATH\t%s\t%s\n' "$ver" "$bin"
   done < <(which -a ruby 2>/dev/null | sort -u)
 }
 
-is_managed_path() { # $1=resolved path
+is_managed_path() { # $1=interpreter path
+  is_brew_ruby_path "$1" || is_version_manager_path "$1" || is_system_ruby_path "$1"
+}
+
+is_brew_ruby_path() { # $1=path
+  # prefix 全体を除外すると /usr/local/bin/ruby の手動配置（Intel Mac）まで消えるので、ruby formula の配下に限る
   local brew_prefix
   brew_prefix="$(brew --prefix 2>/dev/null || echo /nonexistent)"
-  [[ "$1" == "$brew_prefix"/* ]] || [[ "$1" == "$RBENV_ROOT"/* ]] || [ "$1" = "$SYSTEM_RUBY" ]
+  [[ "$1" == "$brew_prefix"/Cellar/ruby*/* ]] || [[ "$1" == "$brew_prefix"/opt/ruby*/* ]]
+}
+
+is_version_manager_path() { # $1=path
+  [[ "$1" == "$RBENV_ROOT"/* ]] || [[ "$1" == "$ASDF_DIR"/installs/ruby/* ]]
+}
+
+is_system_ruby_path() { # $1=path
+  [ "$1" = "$SYSTEM_RUBY" ] || [ "$1" = "${SYSTEM_RUBY_REAL:-/nonexistent}" ]
 }
 
 discover_asdf() {
@@ -131,14 +160,20 @@ discover_pinned() {
 
 emit_pin_from_file() { # $1=pin file
   local f="$1" ver
-  case "$(basename "$f")" in
-    .tool-versions) ver="$(awk '$1 == "ruby" { print $2 }' "$f")" ;;
-    Gemfile) ver="$(gemfile_ruby_pin "$f")" ;;
-    *) ver="$(head -1 "$f" | tr -d '[:space:]' | sed 's/^ruby-//')" ;;
-  esac
-  if [ -n "$ver" ]; then
+  # .tool-versions は 1 行に複数の版（フォールバック）を書けるので、1 版 1 行で回す。
+  # 末尾改行の無い .ruby-version では read が最後の値で失敗するので、値が残っていれば回す
+  while IFS= read -r ver || [ -n "$ver" ]; do
+    [ -n "$ver" ] || continue
     printf 'pin\t%s\t%s %s\n' "$ver" "$f" "$(pin_install_state "$ver")"
-  fi
+  done < <(pin_versions_of "$f")
+}
+
+pin_versions_of() { # $1=pin file -> one version per line
+  case "$(basename "$1")" in
+    .tool-versions) awk '$1 == "ruby" { sub(/#.*/, ""); for (i = 2; i <= NF; i++) print $i }' "$1" ;;
+    Gemfile) gemfile_ruby_pin "$1" ;;
+    *) head -1 "$1" | tr -d '[:space:]' | sed 's/^ruby-//' ;;
+  esac
 }
 
 gemfile_ruby_pin() { # $1=Gemfile
@@ -148,7 +183,11 @@ gemfile_ruby_pin() { # $1=Gemfile
 }
 
 pin_install_state() { # $1=version
-  if [ -d "$RBENV_ROOT/versions/$1" ]; then echo "(installed)"; else echo "(NOT installed)"; fi
+  if [ -d "$RBENV_ROOT/versions/$1" ] || [ -d "$ASDF_DIR/installs/ruby/$1" ]; then
+    echo "(installed)"
+  else
+    echo "(NOT installed)"
+  fi
 }
 
 discover_args() {
@@ -184,9 +223,14 @@ post_path_of() { # $1=version -> news post path or empty
   jq -r --arg v "$1" '.[] | select((.version | tostring) == $v) | .post // empty' "$RELEASES_JSON" | head -1
 }
 
-fetch_post() { # $1=post path $2=dest
+fetch_post() { # $1=post path $2=dest $3=version the post must announce
   if ! curl -fsSL --max-time 30 "$NEWS_BASE$1" -o "$2"; then
     echo "ERROR: failed to fetch $NEWS_BASE$1" >&2
+    exit 2
+  fi
+  # 200 で別ページ（ログイン画面・プロキシ）が返ると定型句が無く OUTDATED に化けるので、そのバージョンの告知か確かめる
+  if ! grep -qF "Ruby $3" "$2"; then
+    echo "ERROR: unexpected content from $NEWS_BASE$1 (not the announcement for $3)" >&2
     exit 2
   fi
 }
@@ -196,7 +240,7 @@ post_mentions_security() { # $1=version
   local path file="$POSTS_DIR/$1.html"
   path="$(post_path_of "$1")"
   [ -n "$path" ] || return 1
-  [ -s "$file" ] || fetch_post "$path" "$file"
+  [ -s "$file" ] || fetch_post "$path" "$file" "$1"
   grep -qiE 'security fix|vulnerabilit|CVE-[0-9]' "$file"
 }
 
@@ -243,18 +287,25 @@ judge_version() { # $1=version -> "STATUS<TAB>latest<TAB>fixed<TAB>end"
     # EOL 系列では同系列の最新を出さない。「ここまで上げればよい」と読めてしまうため
     status="EOL"; latest="-"
   elif is_behind "$ver" "$latest"; then
-    fixed="$(security_fix_after "$ver" "$minor")"
+    # bash は $( ) の中で -e を解除するので、告知取得の exit 2 はここで拾わないと空文字のまま続行する
+    fixed="$(security_fix_after "$ver" "$minor")" || exit 2
     status="$(behind_status "$fixed")"
-  else status="OK"
+  else status="$(release_known_status "$ver" "$minor")"
   fi
   printf '%s\t%s\t%s\t%s\n' "$status" "$latest" "$fixed" "${end:--}"
 }
 
+release_known_status() { # $1=version (not behind its line) $2=minor -> OK or UNKNOWN
+  # 最新より大きい未公開番号（typo）を OK にしないため、一覧に実在することを確かめる
+  if line_releases "$2" | grep -qx "$1"; then echo "OK"; else echo "UNKNOWN"; fi
+}
+
 judge_rows() { # stdin: source,version,location -> + status,latest,fixed,end
-  local src ver loc
+  local src ver loc judged
   while IFS=$'\t' read -r src ver loc; do
     if is_exact_version "$ver"; then
-      printf '%s\t%s\t%s\t%s\n' "$src" "$ver" "$loc" "$(judge_version "$ver")"
+      judged="$(judge_version "$ver")" || exit 2
+      printf '%s\t%s\t%s\t%s\n' "$src" "$ver" "$loc" "$judged"
     else
       printf '%s\t%s\t%s\tUNRESOLVED\t-\t-\t-\n' "$src" "$ver" "$loc"
     fi
@@ -278,11 +329,26 @@ rbenv_install_cmd() { # $1=version
   fi
 }
 
+rbenv_global_hint() { # $1=ver $2=fixed -> " and rbenv global <fixed>" when $1 is the global
+  # .ruby-version を直しても ~/.rbenv/version が旧版のままだとこの Mac の既定 Ruby は切り替わらない
+  local global
+  global="$(head -1 "$RBENV_ROOT/version" 2>/dev/null || true)"
+  if [ "$global" = "$1" ]; then printf ' and rbenv global %s' "$2"; fi
+}
+
+install_cmd() { # $1=version -> install command for the manager on this machine
+  if command -v rbenv >/dev/null; then rbenv_install_cmd "$1"
+  elif command -v asdf >/dev/null; then echo "asdf install ruby $1"
+  else echo "install $1"
+  fi
+}
+
 remediation_for_update() { # $1=src $2=ver $3=fixed $4=loc
   case "$1" in
     homebrew:*) printf -- '- %s %s -> %s: brew upgrade %s\n' "$1" "$2" "$3" "${1#homebrew:}" ;;
-    rbenv) printf -- '- rbenv %s -> %s: %s, then repoint .ruby-version files\n' "$2" "$3" "$(rbenv_install_cmd "$3")" ;;
-    pin) printf -- '- %s -> %s: %s, then update the pin file\n' "$4" "$3" "$(rbenv_install_cmd "$3")" ;;
+    rbenv) printf -- '- rbenv %s -> %s: %s%s, then repoint .ruby-version files\n' "$2" "$3" "$(rbenv_install_cmd "$3")" "$(rbenv_global_hint "$2" "$3")" ;;
+    asdf) printf -- '- asdf %s -> %s: asdf install ruby %s, then update .tool-versions\n' "$2" "$3" "$3" ;;
+    pin) printf -- '- %s -> %s: %s, then update the pin file\n' "$4" "$3" "$(install_cmd "$3")" ;;
     *) printf -- '- %s %s -> %s: install the fixed version (%s)\n' "$1" "$2" "$3" "$4" ;;
   esac
 }
@@ -293,16 +359,16 @@ print_actions() { # $1=judged tsv
     case "$status" in
       NEEDS_UPDATE) remediation_for_update "$src" "$ver" "$fixed" "$loc" ;;
       EOL) printf -- '- %s %s (%s): line %s ended %s, move to a supported line (see https://www.ruby-lang.org/en/downloads/branches/)\n' "$src" "$ver" "$loc" "${ver%.*}" "$end" ;;
-      UNRESOLVED | UNKNOWN) printf -- '- %s has "%s" (%s), check manually\n' "$loc" "$ver" "$(manual_check_reason "$status")" ;;
+      UNRESOLVED | UNKNOWN) printf -- '- %s has "%s" (%s), check manually\n' "$loc" "$ver" "$(manual_check_reason "$status" "$latest")" ;;
     esac
   done <"$1"
 }
 
-manual_check_reason() { # $1=status
-  case "$1" in
-    UNRESOLVED) echo "not an exact x.y.z" ;;
-    *) echo "no such release line in releases.yml" ;;
-  esac
+manual_check_reason() { # $1=status $2=latest of the line ("-" when the line is unknown)
+  if [ "$1" = "UNRESOLVED" ]; then echo "not an exact x.y.z"
+  elif [ "$2" = "-" ]; then echo "no such release line in releases.yml"
+  else echo "not in releases.yml (unreleased or typo)"
+  fi
 }
 
 count_status() { # $1=judged tsv $2..=statuses
@@ -323,6 +389,7 @@ print_bundled_info() {
 
 main() {
   require_tools curl jq "$SYSTEM_RUBY"
+  SYSTEM_RUBY_REAL="$(ruby_executable_of "$SYSTEM_RUBY" || true)"
   fetch_yaml_as_json "$BRANCHES_URL" "$BRANCHES_JSON" 'type == "array" and length > 0 and (.[0] | has("status"))'
   fetch_yaml_as_json "$RELEASES_URL" "$RELEASES_JSON" 'type == "array" and length > 0 and (.[0] | has("version"))'
   load_ruby_build_definitions
