@@ -81,8 +81,9 @@ ruby_version_of() { # $1=ruby binary
 }
 
 ruby_executable_of() { # $1=ruby binary or shim -> path of the interpreter it actually runs
-  # realpath では shim（rbenv/asdf のスクリプト）が shim 自身に解決され、どの Ruby を選んだか分からない
-  "$1" -e 'puts RbConfig.ruby' 2>/dev/null
+  # realpath では shim（rbenv/asdf のスクリプト）が shim 自身に解決され、どの Ruby を選んだか分からない。
+  # RubyGems 無効（RUBYOPT=--disable=gems）だと RbConfig が自動では読まれないので明示する
+  "$1" -rrbconfig -e 'puts RbConfig.ruby' 2>/dev/null
 }
 
 discover_homebrew() {
@@ -117,10 +118,11 @@ discover_path() {
   # それ以外の経路（手動配置など）だけを拾う
   local bin ver real
   while IFS= read -r bin; do
-    real="$(ruby_executable_of "$bin")" || continue
+    # 実行できない shim は realpath で管理下と分かるので除外し、管理外で実行できない ruby は "?" で残して人に回す
+    real="$(ruby_executable_of "$bin")" || real="$(realpath "$bin" 2>/dev/null || echo "$bin")"
     is_managed_path "$real" && continue
-    ver="$(ruby_version_of "$bin")" || continue
-    printf 'PATH\t%s\t%s\n' "$ver" "$bin"
+    ver="$(ruby_version_of "$bin")" || ver=""
+    printf 'PATH\t%s\t%s\n' "${ver:-?}" "$bin"
   done < <(which -a ruby 2>/dev/null | sort -u)
 }
 
@@ -159,13 +161,22 @@ discover_pinned() {
 }
 
 emit_pin_from_file() { # $1=pin file
-  local f="$1" ver
+  local f="$1" ver manager
+  manager="$(pin_manager_of "$f")"
   # .tool-versions は 1 行に複数の版（フォールバック）を書けるので、1 版 1 行で回す。
   # 末尾改行の無い .ruby-version では read が最後の値で失敗するので、値が残っていれば回す
   while IFS= read -r ver || [ -n "$ver" ]; do
     [ -n "$ver" ] || continue
-    printf 'pin\t%s\t%s %s\n' "$ver" "$f" "$(pin_install_state "$ver")"
+    printf 'pin%s\t%s\t%s%s\n' "${manager:+:$manager}" "$ver" "$f" "$(pin_install_state "$ver" "$manager")"
   done < <(pin_versions_of "$f")
+}
+
+pin_manager_of() { # $1=pin file -> rbenv / asdf / "" (the tool that reads this pin on this machine)
+  # .tool-versions は asdf 専用。.ruby-version と Gemfile は rbenv と asdf の両方が読むので、入っている方を優先する
+  if [ "$(basename "$1")" = ".tool-versions" ]; then echo "asdf"
+  elif command -v rbenv >/dev/null; then echo "rbenv"
+  elif command -v asdf >/dev/null; then echo "asdf"
+  fi
 }
 
 pin_versions_of() { # $1=pin file -> one version per line
@@ -182,12 +193,14 @@ gemfile_ruby_pin() { # $1=Gemfile
   awk '$1 == "ruby" && $2 !~ /^file:/ { gsub(/["'"'"',]/, "", $2); print $2; exit }' "$1"
 }
 
-pin_install_state() { # $1=version
-  if [ -d "$RBENV_ROOT/versions/$1" ] || [ -d "$ASDF_DIR/installs/ruby/$1" ]; then
-    echo "(installed)"
-  else
-    echo "(NOT installed)"
-  fi
+pin_install_state() { # $1=version $2=manager -> " (installed)" / " (NOT installed)" / "" when no manager
+  local dir
+  case "$2" in
+    rbenv) dir="$RBENV_ROOT/versions/$1" ;;
+    asdf) dir="$ASDF_DIR/installs/ruby/$1" ;;
+    *) return 0 ;; # 管理ツールが無ければ入っているかどうか判定できないので、偽らずに何も出さない
+  esac
+  if [ -d "$dir" ]; then echo " (installed)"; else echo " (NOT installed)"; fi
 }
 
 discover_args() {
@@ -223,25 +236,36 @@ post_path_of() { # $1=version -> news post path or empty
   jq -r --arg v "$1" '.[] | select((.version | tostring) == $v) | .post // empty' "$RELEASES_JSON" | head -1
 }
 
-fetch_post() { # $1=post path $2=dest $3=version the post must announce
+fetch_post() { # $1=post path $2=dest
   if ! curl -fsSL --max-time 30 "$NEWS_BASE$1" -o "$2"; then
     echo "ERROR: failed to fetch $NEWS_BASE$1" >&2
     exit 2
   fi
-  # 200 で別ページ（ログイン画面・プロキシ）が返ると定型句が無く OUTDATED に化けるので、そのバージョンの告知か確かめる
-  if ! grep -qF "Ruby $3" "$2"; then
-    echo "ERROR: unexpected content from $NEWS_BASE$1 (not the announcement for $3)" >&2
-    exit 2
-  fi
+}
+
+post_body() { # $1=html $2=version $3=dest(body only) $4=url for messages
+  # 200 で別ページ（ログイン画面・プロキシ）が返ると定型句が無く OUTDATED に化けるので、見出しで対象の告知か確かめる。
+  # 「Ruby 4.0.3」の部分一致だと 4.0.30 の記事が通るため、<title> の全体で比べる。
+  # 記事末尾の Recent News は他記事の抜粋（security fixes を含み得る）を出すので、本文 <div id="content"> から
+  # 最初の <section までに切り詰める（行に依存しないよう 1 行にしてから切る）。
+  # 見出しか本文の目印が無ければレイアウト変更とみなし、黙って OUTDATED にしない
+  grep -qF "<title>Ruby $2 Released" "$1" && grep -qF '<div id="content">' "$1" &&
+    tr '\n' ' ' <"$1" | sed -E 's/.*<div id="content">//; s/<section .*//' >"$3" &&
+    [ -s "$3" ] && return 0
+  echo "ERROR: unexpected content from $4 (not the announcement for $2)" >&2
+  exit 2
 }
 
 post_mentions_security() { # $1=version
   # releases.yml にセキュリティリリースのフラグが無いので、告知本文の定型句で判別する
-  local path file="$POSTS_DIR/$1.html"
+  local path html="$POSTS_DIR/$1.html" body="$POSTS_DIR/$1.body"
   path="$(post_path_of "$1")"
   [ -n "$path" ] || return 1
-  [ -s "$file" ] || fetch_post "$path" "$file" "$1"
-  grep -qiE 'security fix|vulnerabilit|CVE-[0-9]' "$file"
+  if [ ! -s "$body" ]; then
+    fetch_post "$path" "$html"
+    post_body "$html" "$1" "$body" "$NEWS_BASE$path"
+  fi
+  grep -qiE 'security fix|vulnerabilit|CVE-[0-9]' "$body"
 }
 
 security_fix_after() { # $1=version $2=minor -> newest security release newer than $1, or "-"
@@ -278,26 +302,39 @@ behind_status() { # $1=security fix version or "-"
 }
 
 judge_version() { # $1=version -> "STATUS<TAB>latest<TAB>fixed<TAB>end"
-  local ver="$1" minor latest fixed="-" end status
+  local ver="$1" minor latest fixed="-" end status judged
   minor="${ver%.*}"
   latest="$(line_latest "$minor")"
   end="$(line_end_date "$minor")"
-  if [ "$latest" = "-" ]; then status="UNKNOWN"
-  elif [ "$(line_status "$minor")" = "eol" ] || is_eol "$end"; then
+  status="$(line_phase "$minor" "$latest" "$end")"
+  if [ "$status" = "EOL" ]; then
     # EOL 系列では同系列の最新を出さない。「ここまで上げればよい」と読めてしまうため
-    status="EOL"; latest="-"
-  elif is_behind "$ver" "$latest"; then
+    latest="-"
+  elif [ "$status" = "ACTIVE" ]; then
     # bash は $( ) の中で -e を解除するので、告知取得の exit 2 はここで拾わないと空文字のまま続行する
-    fixed="$(security_fix_after "$ver" "$minor")" || exit 2
-    status="$(behind_status "$fixed")"
-  else status="$(release_known_status "$ver" "$minor")"
+    judged="$(release_status "$ver" "$minor" "$latest")" || exit 2
+    status="${judged%%	*}"
+    fixed="${judged#*	}"
   fi
   printf '%s\t%s\t%s\t%s\n' "$status" "$latest" "$fixed" "${end:--}"
 }
 
-release_known_status() { # $1=version (not behind its line) $2=minor -> OK or UNKNOWN
-  # 最新より大きい未公開番号（typo）を OK にしないため、一覧に実在することを確かめる
-  if line_releases "$2" | grep -qx "$1"; then echo "OK"; else echo "UNKNOWN"; fi
+line_phase() { # $1=minor $2=latest $3=end date -> UNKNOWN / EOL / ACTIVE
+  if [ "$2" = "-" ]; then echo "UNKNOWN"
+  elif [ "$(line_status "$1")" = "eol" ] || is_eol "$3"; then echo "EOL"
+  else echo "ACTIVE"
+  fi
+}
+
+release_status() { # $1=version $2=minor $3=latest -> "STATUS<TAB>fixed"
+  # 一覧に無い番号は新旧を問わず UNKNOWN。最新より古い未掲載版を behind 扱いすると NEEDS_UPDATE に化ける
+  local fixed="-"
+  if ! line_releases "$2" | grep -qx "$1"; then printf 'UNKNOWN\t-\n'
+  elif is_behind "$1" "$3"; then
+    fixed="$(security_fix_after "$1" "$2")" || exit 2
+    printf '%s\t%s\n' "$(behind_status "$fixed")" "$fixed"
+  else printf 'OK\t-\n'
+  fi
 }
 
 judge_rows() { # stdin: source,version,location -> + status,latest,fixed,end
@@ -329,26 +366,28 @@ rbenv_install_cmd() { # $1=version
   fi
 }
 
-rbenv_global_hint() { # $1=ver $2=fixed -> " and rbenv global <fixed>" when $1 is the global
-  # .ruby-version を直しても ~/.rbenv/version が旧版のままだとこの Mac の既定 Ruby は切り替わらない
+rbenv_global_hint() { # $1=version dir $2=fixed -> " and rbenv global <fixed>" when $1 is the global
+  # .ruby-version を直しても ~/.rbenv/version が旧版のままだとこの Mac の既定 Ruby は切り替わらない。
+  # ~/.rbenv/version はディレクトリ名（シンボリックリンクなら current 等）なので、版番号ではなく名前で比べる
   local global
   global="$(head -1 "$RBENV_ROOT/version" 2>/dev/null || true)"
-  if [ "$global" = "$1" ]; then printf ' and rbenv global %s' "$2"; fi
+  if [ "$global" = "$(basename "$1")" ]; then printf ' and rbenv global %s' "$2"; fi
 }
 
-install_cmd() { # $1=version -> install command for the manager on this machine
-  if command -v rbenv >/dev/null; then rbenv_install_cmd "$1"
-  elif command -v asdf >/dev/null; then echo "asdf install ruby $1"
-  else echo "install $1"
-  fi
+install_cmd() { # $1=version $2=manager (rbenv / asdf / "") -> install command for that manager
+  case "$2" in
+    rbenv) rbenv_install_cmd "$1" ;;
+    asdf) echo "asdf install ruby $1" ;;
+    *) echo "install $1" ;;
+  esac
 }
 
 remediation_for_update() { # $1=src $2=ver $3=fixed $4=loc
   case "$1" in
     homebrew:*) printf -- '- %s %s -> %s: brew upgrade %s\n' "$1" "$2" "$3" "${1#homebrew:}" ;;
-    rbenv) printf -- '- rbenv %s -> %s: %s%s, then repoint .ruby-version files\n' "$2" "$3" "$(rbenv_install_cmd "$3")" "$(rbenv_global_hint "$2" "$3")" ;;
+    rbenv) printf -- '- rbenv %s -> %s: %s%s, then repoint .ruby-version files\n' "$2" "$3" "$(rbenv_install_cmd "$3")" "$(rbenv_global_hint "$4" "$3")" ;;
     asdf) printf -- '- asdf %s -> %s: asdf install ruby %s, then update .tool-versions\n' "$2" "$3" "$3" ;;
-    pin) printf -- '- %s -> %s: %s, then update the pin file\n' "$4" "$3" "$(install_cmd "$3")" ;;
+    pin | pin:*) printf -- '- %s -> %s: %s, then update the pin file\n' "$4" "$3" "$(install_cmd "$3" "${1#pin:}")" ;;
     *) printf -- '- %s %s -> %s: install the fixed version (%s)\n' "$1" "$2" "$3" "$4" ;;
   esac
 }

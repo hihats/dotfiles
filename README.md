@@ -184,7 +184,7 @@ brew tap hihats/tap
 brew install hihats/tap/check-ruby-versions
 ```
 
-点検対象: Homebrewの`ruby`/`ruby@N.N`、`~/.rbenv/versions`、PATH上のその他のruby、asdfの`ruby`、`~/github`配下（深さ3）の`.ruby-version`/`.tool-versions`/`Gemfile`の`ruby "x.y.z"`。`/usr/bin/ruby`はAppleが更新するので参考表示のみ。
+点検対象: Homebrewの`ruby`/`ruby@N.N`、`~/.rbenv/versions`、PATH上のその他のruby、asdfの`ruby`、`~/github`配下（深さ3）の`.ruby-version`/`.tool-versions`/`Gemfile`の`ruby "x.y.z"`。`/usr/bin/ruby`はAppleが更新するので参考表示のみ。ピン行の`SOURCE`は`pin:rbenv`/`pin:asdf`で、そのピンをどのツール基準でインストール状態と更新手順を判定したかを示す（`.tool-versions`はasdf、それ以外は入っている方）。
 
 判定は[www.ruby-lang.org](https://github.com/ruby/www.ruby-lang.org)の`_data/releases.yml`（リリース一覧）と`_data/branches.yml`（系列の保守状況）に基づく。Nodeの`index.json`と違いリリース一覧にセキュリティリリースのフラグが無いので、手元より新しい同系列のリリース告知を取得し、本文が「security fix」「vulnerabilit」「CVE-」のいずれかを含めばセキュリティリリースとみなす。告知の取得は手元より新しいリリースの分だけ（通常1〜5件、全体で3秒程度）。告知が取得できない、または該当バージョンの告知でない（プロキシやログイン画面が返る）場合は exit 2 で止まり、OK/OUTDATED には化けない。
 
