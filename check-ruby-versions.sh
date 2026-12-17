@@ -14,7 +14,7 @@
 # Exit:
 #   0 = 全て OK / OUTDATED（非セキュリティ更新のみ）
 #   1 = NEEDS_UPDATE か EOL が1件以上
-#   2 = 前提ツール不足、リリース情報または告知の取得失敗
+#   2 = 前提ツール不足、リリース情報または告知の取得・内容の不備
 
 set -euo pipefail
 
@@ -87,12 +87,15 @@ ruby_executable_of() { # $1=ruby binary or shim -> path of the interpreter it ac
 }
 
 discover_homebrew() {
+  local list="$WORKDIR/brew-list.txt"
   command -v brew >/dev/null || return 0
-  HOMEBREW_NO_AUTO_UPDATE=1 brew list --versions 2>/dev/null |
-    awk '$1 ~ /^ruby(@[0-9.]+)?$/ {
+  # brew が壊れていると pipefail で discovery 全体が止まり、rbenv やピンの行まで消えるので、警告して続行する
+  HOMEBREW_NO_AUTO_UPDATE=1 brew list --versions >"$list" 2>/dev/null ||
+    { echo "WARNING: brew list failed, Homebrew rubies are not checked" >&2; return 0; }
+  awk '$1 ~ /^ruby(@[0-9.]+)?$/ {
       # 3.4.13_1 の _1 は Homebrew 側のリビジョンで Ruby の版ではない
       for (i = 2; i <= NF; i++) { v = $i; sub(/_[0-9]+$/, "", v); printf "homebrew:%s\t%s\tbrew formula %s\n", $1, v, $1 }
-    }'
+    }' "$list"
 }
 
 discover_rbenv() {
@@ -105,25 +108,27 @@ discover_rbenv() {
 }
 
 rbenv_version_name() { # $1=version dir -> x.y.z
-  # versions/ 直下はシンボリックリンクでもよい（rbenv README）ので、名前が版でなければ実体に聞く
-  local name v
-  name="$(basename "$1")"
-  if is_exact_version "$name"; then echo "$name"; return 0; fi
-  v="$(ruby_version_of "$1/bin/ruby")"
-  echo "${v:-$name}"
+  # versions/ 直下はシンボリックリンクでもよい（rbenv README）。「4.0.3」という名前のリンクが別の版を指すこともあるので
+  # 名前ではなく実体に聞き、実行できないときだけ名前で代用する。global の照合（rbenv_global_hint）は名前のまま
+  local v
+  v="$(ruby_version_of "$1/bin/ruby")" || v=""
+  echo "${v:-$(basename "$1")}"
 }
 
 discover_path() {
   # Homebrew / rbenv / asdf 配下に解決される ruby は他の関数で数え、Apple 同梱は参考表示に回すので除外し、
   # それ以外の経路（手動配置など）だけを拾う
-  local bin ver real
+  local bin ver
   while IFS= read -r bin; do
-    # 実行できない shim は realpath で管理下と分かるので除外し、管理外で実行できない ruby は "?" で残して人に回す
-    real="$(ruby_executable_of "$bin")" || real="$(realpath "$bin" 2>/dev/null || echo "$bin")"
-    is_managed_path "$real" && continue
+    is_managed_path "$(resolve_ruby_path "$bin")" && continue
     ver="$(ruby_version_of "$bin")" || ver=""
     printf 'PATH\t%s\t%s\n' "${ver:-?}" "$bin"
   done < <(which -a ruby 2>/dev/null | sort -u)
+}
+
+resolve_ruby_path() { # $1=ruby binary or shim -> the interpreter it runs, else the link target, else itself
+  # 実行できない shim は realpath で管理下と分かるので除外でき、管理外で実行できない ruby は呼び元が "?" で残して人に回す
+  ruby_executable_of "$1" || realpath "$1" 2>/dev/null || echo "$1"
 }
 
 is_managed_path() { # $1=interpreter path
@@ -138,7 +143,9 @@ is_brew_ruby_path() { # $1=path
 }
 
 is_version_manager_path() { # $1=path
-  [[ "$1" == "$RBENV_ROOT"/* ]] || [[ "$1" == "$ASDF_DIR"/installs/ruby/* ]]
+  # asdf は installs/ruby に限らずデータディレクトリ全体。版未選択で実行できない shim は shims/ruby のまま残り、
+  # installs/ruby だけだと管理外に見えて偽の UNRESOLVED 行になる
+  [[ "$1" == "$RBENV_ROOT"/* ]] || [[ "$1" == "$ASDF_DIR"/* ]]
 }
 
 is_system_ruby_path() { # $1=path
@@ -148,7 +155,8 @@ is_system_ruby_path() { # $1=path
 discover_asdf() {
   command -v asdf >/dev/null || return 0
   asdf plugin list 2>/dev/null | grep -qx ruby || return 0
-  asdf list ruby 2>/dev/null | tr -d ' *' | sed '/^$/d' |
+  # asdf 0.17 は一覧が空だと exit 1 を返す（0.18 以降は 0）。pipefail 下で discovery 全体が止まり、ピンと引数の行まで消える
+  { asdf list ruby 2>/dev/null || true; } | tr -d ' *' | sed '/^$/d' |
     awk '{ printf "asdf\t%s\tasdf:ruby\n", $1 }'
 }
 
@@ -248,19 +256,25 @@ post_body() { # $1=html $2=version $3=dest(body only) $4=url for messages
   # 「Ruby 4.0.3」の部分一致だと 4.0.30 の記事が通るため、<title> の全体で比べる。
   # 記事末尾の Recent News は他記事の抜粋（security fixes を含み得る）を出すので、本文 <div id="content"> から
   # 最初の <section までに切り詰める（行に依存しないよう 1 行にしてから切る）。
-  # 見出しか本文の目印が無ければレイアウト変更とみなし、黙って OUTDATED にしない
+  # 見出しか本文の目印が無い、または本文に文章が無ければレイアウト変更とみなし、黙って OUTDATED にしない
+  # （空の <div id="content"> でも閉じタグが残るので、ファイルサイズでは空を検出できない）
   grep -qF "<title>Ruby $2 Released" "$1" && grep -qF '<div id="content">' "$1" &&
     tr '\n' ' ' <"$1" | sed -E 's/.*<div id="content">//; s/<section .*//' >"$3" &&
-    [ -s "$3" ] && return 0
-  echo "ERROR: unexpected content from $4 (not the announcement for $2)" >&2
+    has_text "$3" && return 0
+  echo "ERROR: unexpected content from $4 (not the announcement for $2, or no article body)" >&2
   exit 2
 }
 
+has_text() { # $1=html fragment -> true when something other than tags and whitespace remains
+  sed 's/<[^>]*>//g' "$1" | grep -q '[^[:space:]]'
+}
+
 post_mentions_security() { # $1=version
-  # releases.yml にセキュリティリリースのフラグが無いので、告知本文の定型句で判別する
+  # releases.yml にセキュリティリリースのフラグが無いので、告知本文の定型句で判別する。
+  # 告知の無いリリースは security かどうか判定できず、見送ると黙って OUTDATED に化けるので止める
   local path html="$POSTS_DIR/$1.html" body="$POSTS_DIR/$1.body"
   path="$(post_path_of "$1")"
-  [ -n "$path" ] || return 1
+  [ -n "$path" ] || { echo "ERROR: no announcement path for $1 in releases.yml" >&2; exit 2; }
   if [ ! -s "$body" ]; then
     fetch_post "$path" "$html"
     post_body "$html" "$1" "$body" "$NEWS_BASE$path"
@@ -306,7 +320,7 @@ judge_version() { # $1=version -> "STATUS<TAB>latest<TAB>fixed<TAB>end"
   minor="${ver%.*}"
   latest="$(line_latest "$minor")"
   end="$(line_end_date "$minor")"
-  status="$(line_phase "$minor" "$latest" "$end")"
+  status="$(line_phase "$ver" "$minor" "$end")"
   if [ "$status" = "EOL" ]; then
     # EOL 系列では同系列の最新を出さない。「ここまで上げればよい」と読めてしまうため
     latest="-"
@@ -319,18 +333,18 @@ judge_version() { # $1=version -> "STATUS<TAB>latest<TAB>fixed<TAB>end"
   printf '%s\t%s\t%s\t%s\n' "$status" "$latest" "$fixed" "${end:--}"
 }
 
-line_phase() { # $1=minor $2=latest $3=end date -> UNKNOWN / EOL / ACTIVE
-  if [ "$2" = "-" ]; then echo "UNKNOWN"
-  elif [ "$(line_status "$1")" = "eol" ] || is_eol "$3"; then echo "EOL"
+line_phase() { # $1=version $2=minor $3=end date -> UNKNOWN / EOL / ACTIVE
+  # 一覧に無い番号は系列の保守状況を問わず UNKNOWN（系列ごと無い場合も含む）。EOL を先にすると typo が EOL に化けて
+  # typo だと気づけず、最新より古い未掲載版を behind 扱いすると NEEDS_UPDATE に化ける
+  if ! line_releases "$2" | grep -qx "$1"; then echo "UNKNOWN"
+  elif [ "$(line_status "$2")" = "eol" ] || is_eol "$3"; then echo "EOL"
   else echo "ACTIVE"
   fi
 }
 
-release_status() { # $1=version $2=minor $3=latest -> "STATUS<TAB>fixed"
-  # 一覧に無い番号は新旧を問わず UNKNOWN。最新より古い未掲載版を behind 扱いすると NEEDS_UPDATE に化ける
+release_status() { # $1=version $2=minor $3=latest -> "STATUS<TAB>fixed" for a listed version of an active line
   local fixed="-"
-  if ! line_releases "$2" | grep -qx "$1"; then printf 'UNKNOWN\t-\n'
-  elif is_behind "$1" "$3"; then
+  if is_behind "$1" "$3"; then
     fixed="$(security_fix_after "$1" "$2")" || exit 2
     printf '%s\t%s\n' "$(behind_status "$fixed")" "$fixed"
   else printf 'OK\t-\n'
@@ -377,9 +391,16 @@ rbenv_global_hint() { # $1=version dir $2=fixed -> " and rbenv global <fixed>" w
 install_cmd() { # $1=version $2=manager (rbenv / asdf / "") -> install command for that manager
   case "$2" in
     rbenv) rbenv_install_cmd "$1" ;;
-    asdf) echo "asdf install ruby $1" ;;
+    asdf) asdf_install_cmd "$1" ;;
     *) echo "install $1" ;;
   esac
+}
+
+asdf_install_cmd() { # $1=version
+  # .tool-versions は asdf 専用だが、asdf が無い Mac ではその手順を実行できない。別のツールで入れるかの判断は人に回す
+  if command -v asdf >/dev/null; then echo "asdf install ruby $1"
+  else echo "install $1 (asdf is not installed on this Mac; .tool-versions is read by asdf)"
+  fi
 }
 
 remediation_for_update() { # $1=src $2=ver $3=fixed $4=loc
