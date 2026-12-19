@@ -44,6 +44,9 @@ This file provides guidance to Code Agents (Claude Code, Codex CLI) when working
 ### Node
 - Homebrew `node` is the global Node; nodenv serves only directories with a `.node-version`. They coexist by design — keep `nodenv global` at `system` and do not propose replacing one with the other
 
+### Ruby
+- rbenv is the only Ruby manager (global set in `~/.rbenv/version`). `/usr/bin/ruby` is Apple's and is used only for one-liners that need nothing beyond the macOS stdlib (e.g. YAML to JSON); do not propose Homebrew `ruby`
+
 ## Tool-specific rules
 - Shared rules (tool-neutral, e.g. `claims.md` on separating code / record / inference) live in this repo's `.agents/rules/`. Claude Code reads them through symlinks in `~/.claude/rules/`; Codex has no rules directory, so a `SessionStart` hook prints `~/.codex/instructions/*.md` (symlinks to the same files) into context
 - Claude Code: tool-specific instructions live in `~/.claude/rules/` (managed in this repo's `.claude/rules/`), e.g. `worktree.md` for when to use `EnterWorktree` vs `git worktree add`. They load every session alongside this file
