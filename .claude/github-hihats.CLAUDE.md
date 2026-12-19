@@ -4,7 +4,8 @@
 
 - いつ: PR を作成した直後と、その PR のブランチを push するたび。ユーザーに頼まれなくても行う
 - 対象 PR: PR は **URL** で持ち回る。作成直後は `gh pr create` が出力した URL。
-  push 後は `gh pr list --head <ブランチ> --state open --json url,baseRefName` で解決し、fork（`gh repo view --json parent` が null でない）なら `--repo <parent>` でも探す。
+  push 後は `gh pr list --head <ブランチ> --state open --json url,baseRefName,headRepositoryOwner` で解決し、fork（`gh repo view --json parent` が null でない）なら `--repo <parent>` でも探す。
+  候補は `headRepositoryOwner.login` が push 先（`git remote get-url origin` の owner）と一致するものに絞る（`--head` はブランチ名だけで絞るので、別 fork の同名ブランチが混ざる）。
   候補が複数（同じ head で base が違う PR）ならユーザーに聞く。以後の `gh pr view` には URL を渡す。
   番号や引数なしの `gh pr view` は `gh` の既定リポジトリや現在のブランチに依存するので、fork PR で取り違え得る
 - 前提: 作業ツリーがきれい（`git status --porcelain` が空）で、`HEAD` が PR の head（`gh pr view <PR URL> --json headRefOid -q .headRefOid`）と一致していること。
@@ -14,11 +15,15 @@
   target は PR URL の `owner/repo`。fetch 元は、`git remote -v` にその `owner/repo` を指すリモートがあればその名前、
   無ければ `gh repo view <owner/repo> --json sshUrl,url` のうち `origin` と同じプロトコル（`git@` か `https://`）の URL
   （Web URL からの HTTPS 固定だと、SSH のみで使っている私有リポジトリで fetch が失敗する）。
-  専用 ref に取って SHA を固定する: `git fetch <fetch元> "+refs/heads/<base>:refs/codex-review/base"` → `BASE=$(git rev-parse refs/codex-review/base)`。
-  fetch が失敗したらレビューに進まない。そのあと、リポジトリのルート（worktree 中はその worktree）で `codex review --base "$BASE"`。再実行も同じ `$BASE` を使う。
+  worktree 固有の専用 ref に取って SHA を固定し、リポジトリのルート（worktree 中はその worktree）で、1 本の `&&` 連結で実行する:
+  `git fetch <fetch元> "+refs/heads/${B}:refs/worktree/codex-review/base" && BASE=$(git rev-parse refs/worktree/codex-review/base) && codex review --base "$BASE" >"$out" 2>&1`。
+  再実行も同じ `$BASE` を使う。
+  `&&` で連結するのは、fetch の失敗で機械的に止めるため。Codex は無い ref を渡されると自分で `origin/<base>` に切り替えて続行するので、結果だけ見ても失敗に気づけない（実際に起きた）。
+  変数を `${B}` と囲むのは、Bash ツールが zsh で、`"$B:refs/..."` の `:r` が修飾子に解釈されて `masterefs/...` になるため（実際に起きた）。
   `origin` の同名ブランチを使わないのは、fork PR では `origin` が fork で、古い同名ブランチがあると違う diff を見るため。
   `refs/heads/` を付けるのは、ブランチ名だけだと同名のタグが取れるため（再現済み）。
-  `FETCH_HEAD` を使わないのは、他のシェルや IDE の fetch で上書きされるため。専用 ref は次回 `+` 付きの fetch で上書きされるので消さなくてよい。
+  `FETCH_HEAD` を使わないのは、他のシェルや IDE の fetch で上書きされるため。`refs/worktree/` に置くのは、それ以外の `refs/` 配下が worktree 間で共有され、
+  別 worktree の別 PR のレビューに上書きされるため（git worktree の文書）。専用 ref は次回 `+` 付きの fetch で上書きされるので消さなくてよい。
   `--base` と独自プロンプトは排他。`--json` / `-o` は無い
 - 出力: `codex review … >"$out" 2>&1; echo $?` のように stdout と stderr を `mktemp -d` 配下の 1 ファイルに保存し、exit status も記録する（進行ログは stderr に出る）。
   ただし base が解決できなくても exit は 0 で、stdout は「Review blocked …」の 1 行になるので、終了コードだけで成否を判断しない。
