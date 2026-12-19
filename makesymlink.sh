@@ -35,6 +35,18 @@ ln -sfn ~/github/hihats/dotfiles/.agents/skills/invest ~/.claude/skills/invest
 mkdir -p ~/.claude/rules
 ln -sf ~/github/hihats/dotfiles/.claude/rules/worktree.md ~/.claude/rules/worktree.md
 ln -sf ~/github/hihats/dotfiles/.agents/rules/claims.md ~/.claude/rules/claims.md
+# ~/github/hihats/ 配下だけに効かせる Claude 専用の指示。~/.claude/rules/ は全プロジェクトに効き、paths: は
+# 作業ディレクトリ相対で Read/Edit したファイルに照合されるため、ディレクトリ木で絞れない。親ディレクトリの
+# CLAUDE.md は配下のどの cwd からも読まれる（code.claude.com/docs/en/memory）
+mkdir -p ~/github/hihats
+# 手書きの CLAUDE.md が既にあれば、指示を黙って消さずにこのリンクだけ飛ばす（~/.claude/CLAUDE.md と同じく失敗にはしない。
+# 途中で exit すると以降の Claude hook・Codex・Neovim・direnv のリンクが張られない）。symlink なら張り直す。
+# ディレクトリへの symlink だと -f だけでは辿って中に作るので -n で symlink 自体を置き換える
+if [ -e ~/github/hihats/CLAUDE.md ] && [ ! -L ~/github/hihats/CLAUDE.md ]; then
+  echo "WARNING: $HOME/github/hihats/CLAUDE.md exists and is not a symlink; left as is. Merge it into .claude/github-hihats.CLAUDE.md and rerun" >&2
+else
+  ln -sfn ~/github/hihats/dotfiles/.claude/github-hihats.CLAUDE.md ~/github/hihats/CLAUDE.md
+fi
 mkdir -p ~/.claude/hooks
 ln -sf ~/github/hihats/dotfiles/.claude/hooks/inject-review-practices.sh ~/.claude/hooks/inject-review-practices.sh
 
