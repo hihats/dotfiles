@@ -6,6 +6,10 @@ Claude Code と Codex CLI の設定・運用について
 
 ツール中立の資産は`.agents/`配下に置く。グローバル指示`AGENTS.md`、自作スキル（`.agents/skills/`、例: バックログをINVEST/SMARTで判定する`invest`）、共有ルール（`.agents/rules/`、例: 主張と推論を分ける`claims.md`）がここにあり、同じスクリプトでClaude Code用には`~/.claude/skills/`・`~/.claude/rules/`へ、Codex用には`~/.codex/AGENTS.md`・`~/.agents/skills/`・`~/.codex/instructions/`へsymlinkされる。`~/.claude/CLAUDE.md`だけはsymlinkでなく`@~/.agents/AGENTS.md`を書いた実ファイルとして作る（既にあればimport行が無いときだけ足すので、Claude専用のグローバル指示を`AGENTS.md`の外に足せる。Coworkは`~/.claude/CLAUDE.md`を読まないので、Cowork向けの指示はCoworkの設定画面に置く）。Claude Code固有のルール（`.claude/rules/`、例: worktreeの使い分けを定めた`worktree.md`）は`~/.claude/rules/`にだけ張る。
 
+`~/github/hihats/`配下のリポジトリだけに効かせたいClaude専用の指示は、`.claude/github-hihats.CLAUDE.md`を`~/github/hihats/CLAUDE.md`へ張る。Claude Codeは`CLAUDE.md`を作業ディレクトリとその上位ディレクトリから読むので、配下のどのリポジトリ（worktree含む）で始めたセッションにも効き、`~/github/crowdworksjp/`などには効かない。`~/.claude/rules/`に置かないのは、ユーザーレベルのルールが全プロジェクトに効き、`paths:`で絞れるのは「作業ディレクトリ相対のパスに一致するファイルをRead/Editしたとき」だけで、ディレクトリ木では絞れないため（[Claude Code docs: Manage Claude's memory](https://code.claude.com/docs/en/memory)）。Codexは`AGENTS.md`（と`config.toml`で足した`CLAUDE.md`フォールバック）をリポジトリのルートからcwdまでしか探さないので、gitルートの外にあるこのファイルはCodexには渡らない（Codex docsの記述に基づく。実機では未確認）。
+
+今の内容は「PRを出したらCodexにコードレビューさせ、Claudeが確認するループ」の手順: push後に`codex review --base <既定ブランチ>`で指摘を取り、各指摘を再現や公式資料で検証して妥当/見送りを報告し、承認を得てから修正・push・再レビューを、新規指摘がゼロになるまで繰り返す。各ラウンドの指摘と対応はPRコメントに1件ずつ記録する。`codex review`の制約として、`--base`と独自プロンプトは排他、`--json`や`-o`は無いので標準出力を保存して読む、未信頼のリポジトリでは`--trust`を付けないとconfigとMCPが読まれない（codex-cli 0.177.4、[Codex CLI reference](https://developers.openai.com/codex/cli/reference)）。
+
 hookスクリプト（`.claude/hooks/`配下）も同様に`~/.claude/hooks/`へsymlinkされる。スクリプト本体はここに置き、どのイベントで呼ぶかはプロジェクト側の`.claude/settings.local.json`で絶対パス指定する（例: `inject-review-practices.sh`は、コードレビュー系スキルの起動時に、そのリポジトリ内（worktreeで作業中はそのworktree）で追跡されている`code_review_practices.md`（置き場所は問わない）とCLAUDE.mdの観点を参照させる。対象ファイルがないリポジトリでは何もしない。パスに非ASCIIを含む`code_review_practices.md`は対象外で、hookが警告を出す。Gitが引用符つきで出力するためで、パスはASCIIに揃える）。
 
 ## Claude Code プラグイン
