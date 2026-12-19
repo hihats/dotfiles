@@ -42,15 +42,17 @@ mkdir -p ~/github/hihats
 # 手書きの CLAUDE.md や、dotfiles 外の指示を指す symlink が既にあれば、黙って消したり張り替えたりせずにこのリンクだけ飛ばす
 # （~/.claude/CLAUDE.md と同じく失敗にはしない。途中で exit すると以降の Claude hook・Codex・Neovim・direnv のリンクが張られない）。
 # 張るのは、無いときと、既にこの repo のファイルを指す symlink（張り直し）のときだけ。
-# ディレクトリへの symlink だと -f だけでは辿って中に作るので -n で symlink 自体を置き換える
+# ディレクトリへの symlink だと -f だけでは辿って中に作るので -n で symlink 自体を置き換える。
+# ln の失敗（親ディレクトリが書けない等）を || で警告にして続行するのは、set -e で以降のリンクが止まるため
+managed_or_absent() {
+  { [ ! -e "$2" ] && [ ! -L "$2" ]; } || { [ -L "$2" ] && [ "$(readlink "$2")" = "$1" ]; }
+}
 src=~/github/hihats/dotfiles/.claude/github-hihats.CLAUDE.md
 dst=~/github/hihats/CLAUDE.md
-if [ ! -e "$dst" ] && [ ! -L "$dst" ]; then
-  ln -sfn "$src" "$dst"
-elif [ -L "$dst" ] && [ "$(readlink "$dst")" = "$src" ]; then
-  ln -sfn "$src" "$dst"
+if managed_or_absent "$src" "$dst"; then
+  ln -sfn "$src" "$dst" || echo "WARNING: could not link $dst (parent not writable?); left as is, continuing" >&2
 else
-  echo "WARNING: $dst exists and is not managed by dotfiles; left as is. Merge it into .claude/github-hihats.CLAUDE.md and rerun" >&2
+  echo "WARNING: $dst exists and is not managed by dotfiles; left as is. Merge it into .claude/github-hihats.CLAUDE.md, move it away (mv), then rerun" >&2
 fi
 mkdir -p ~/.claude/hooks
 ln -sf ~/github/hihats/dotfiles/.claude/hooks/inject-review-practices.sh ~/.claude/hooks/inject-review-practices.sh

@@ -38,7 +38,8 @@
   `--base` と独自プロンプトは排他。`--json` / `-o` は無い
 - 出力: `codex review … >"$out" 2>&1; echo $?` のように stdout と stderr を `mktemp -d` 配下の 1 ファイルに保存し、exit status も記録する（進行ログは stderr に出る）。
   ただし base が解決できなくても exit は 0 で、stdout は「Review blocked …」の 1 行になるので、終了コードだけで成否を判断しない。
-  末尾に findings が無く blocked / `code-mode host` 等のエラーだけなら、同じコマンドを 1 回だけ再実行し、2 回目も同じならユーザーに報告する。
+  末尾に findings が無く blocked / `code-mode host` 等のエラーだけなら、`codex review --base "$BASE"` だけを同じ `$BASE` で 1 回だけ再実行し（`&&` 連結ごと再実行すると fetch し直して base が動き得る）、
+  2 回目も同じならユーザーに報告する。
   実行中に `brew upgrade` で Codex が入れ替わるとこの状態になる（2026-12-20 に 0.177.4 → 0.179.0 で発生）
 - `--trust` は付けない。未信頼のリポジトリでもレビューは走り、読まれないのはプロジェクトの config と MCP だけ。
   `--trust` は将来のセッションにも残り、MCP を sandbox の外で動かし得るので、信頼を保存するかはユーザーに確認してから
