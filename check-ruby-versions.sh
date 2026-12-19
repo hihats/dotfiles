@@ -531,9 +531,9 @@ manual_check_reason() { # $1=status $2=latest of the line ("-" when the line is 
 
 discovered_state_reason() { # $1=source $2=version -> reason when VERSION is a state marker of a discovered runtime, else nothing
   # VERSION 列は引数やピンではユーザー入力なので、実体の状態の印（? / incomplete）は実体の行だけで読む。
-  # 引数やピンに同じ文字列が来ても x.y.z でない値として扱う
+  # 引数やピンに同じ文字列が来ても x.y.z でない値として扱う。? はパターンでは任意の 1 文字なので、エスケープして印そのものに合わせる
   case "$1:$2" in
-    rbenv:? | asdf:? | PATH:?) echo "ruby does not run" ;;
+    rbenv:\? | asdf:\? | PATH:\?) echo "ruby does not run" ;;
     asdf:incomplete) echo "asdf marks the install incomplete, rerun asdf install" ;;
   esac
 }
