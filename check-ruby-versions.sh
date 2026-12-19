@@ -112,20 +112,20 @@ discover_asdf() {
 }
 
 discover_version_dirs() { # $1=source $2=dir holding one install per subdirectory
-  local v
+  local d v
   [ -d "$2" ] || return 0
-  for v in "$2"/*/; do
-    [ -d "$v" ] || continue
-    printf '%s\t%s\t%s\n' "$1" "$(version_dir_name "$v")" "$v"
+  for d in "$2"/*/; do
+    [ -d "$d" ] || continue
+    v="$(version_dir_name "$d")"
+    printf '%s\t%s\t%s\n' "$1" "${v:-?}" "$d"
   done
 }
 
-version_dir_name() { # $1=version dir -> x.y.z
+version_dir_name() { # $1=version dir -> x.y.z, or nothing when bin/ruby does not run
   # versions/ 直下はシンボリックリンクでもよい（rbenv README）。「4.0.3」という名前のリンクが別の版を指すこともあるので
-  # 名前ではなく実体に聞き、実行できないときだけ名前で代用する。global の照合（rbenv_global_hint）は名前のまま
-  local v
-  v="$(ruby_version_of "$1/bin/ruby")" || v=""
-  echo "${v:-$(basename "$1")}"
+  # 名前ではなく実体に聞く。名前で代用すると bin/ruby の無い空ディレクトリが OK に化けるので、動かなければ空を返す。
+  # global の照合（rbenv_global_hint）は名前のまま
+  ruby_version_of "$1/bin/ruby" || true
 }
 
 discover_path() {
@@ -188,13 +188,23 @@ emit_pin_from_file() { # $1=pin file
 
 pin_manager_of() { # $1=pin file -> rbenv / asdf / "" (the tool that reads this pin on this machine)
   # .tool-versions は asdf 専用。.ruby-version と Gemfile は rbenv と asdf（legacy_version_file = yes のとき）が読み、
-  # 両方入っていれば PATH で先に来る shim の方が実際に使うので ruby の shim で決め、shim が無ければ入っている方
+  # 両方入っていれば PATH 上で最初の shim（管理外の ruby が先にあっても）の方が実際に使うのでそれで決め、
+  # shim が無ければ入っている方
   if [ "$(basename "$1")" = ".tool-versions" ]; then echo "asdf"; return 0; fi
-  case "$(command -v ruby 2>/dev/null || true)" in
+  case "$(first_ruby_shim)" in
     "$RBENV_ROOT"/shims/*) echo "rbenv" ;;
     "$ASDF_DIR"/shims/*) asdf_legacy_manager ;;
     *) installed_legacy_manager ;;
   esac
+}
+
+first_ruby_shim() { # -> the first rbenv/asdf ruby shim on PATH, or nothing
+  # command -v ruby は最初に実行できる ruby で、管理外の ruby が先にあると shim を見ずに「入っている方」へ落ちる。
+  # shim は版未選択で実行できなくてもピンを読むツールの順序は決めるので、which -a で先頭の shim を探す
+  local p
+  while IFS= read -r p; do
+    case "$p" in "$RBENV_ROOT"/shims/* | "$ASDF_DIR"/shims/*) echo "$p"; return 0 ;; esac
+  done < <(which -a ruby 2>/dev/null)
 }
 
 asdf_legacy_manager() { # -> "asdf" when asdf reads .ruby-version / Gemfile, else nothing (always returns 0)
@@ -224,17 +234,36 @@ gemfile_ruby_pin() { # $1=Gemfile
   awk '$1 == "ruby" && $2 !~ /^file:/ { gsub(/["'"'"',]/, "", $2); print $2; exit }' "$1"
 }
 
-pin_install_state() { # $1=version $2=manager -> " (installed)" / " (installed, runs X)" / " (NOT installed)" / "" when no manager
-  local dir v
-  case "$2" in
-    rbenv) dir="$RBENV_ROOT/versions/$1" ;;
-    asdf) dir="$ASDF_DIR/installs/ruby/$1" ;;
-    *) return 0 ;; # 管理ツールが無ければ入っているかどうか判定できないので、偽らずに何も出さない
-  esac
+pin_install_state() { # $1=version $2=manager -> " (installed…)" / " (NOT installed)" / "" when it cannot be told
+  local dir
+  dir="$(pin_install_dir "$1" "$2")"
+  [ -n "$dir" ] || return 0 # 管理ツールが無い、または値がパスにならないときは判定できないので、偽らずに何も出さない
   [ -d "$dir" ] || { echo " (NOT installed)"; return 0; }
+  installed_note "$dir" "$1"
+}
+
+pin_install_dir() { # $1=version $2=manager -> install dir of that manager, or nothing
+  # ピン値は .ruby-version の 1 行目そのままで、形式検証（is_exact_version）は判定段階（judge_rows）にある。
+  # ../../x のような値でパスを組むとリポジトリ側の bin/ruby を実行してしまうので、単一のパス要素だけ受け付ける
+  is_single_path_element "$1" || return 0
+  case "$2" in
+    rbenv) echo "$RBENV_ROOT/versions/$1" ;;
+    asdf) echo "$ASDF_DIR/installs/ruby/$1" ;;
+  esac
+}
+
+is_single_path_element() { # $1=name -> true for a plain directory entry name (rbenv's versions/ link names such as current pass)
+  case "$1" in "" | . | .. | */*) return 1 ;; esac
+}
+
+installed_note() { # $1=install dir $2=pinned version
   # ディレクトリ名が版でもリンク先は別の版であり得る。ピン行の STATUS はピンの値のままで、実体は rbenv/asdf の行が判定する
-  v="$(version_dir_name "$dir")"
-  if [ "$v" = "$1" ]; then echo " (installed)"; else echo " (installed, runs $v)"; fi
+  local v
+  v="$(version_dir_name "$1")"
+  if [ -z "$v" ]; then echo " (installed, but bin/ruby does not run)"
+  elif [ "$v" = "$2" ]; then echo " (installed)"
+  else echo " (installed, runs $v)"
+  fi
 }
 
 discover_args() {
@@ -280,26 +309,30 @@ fetch_post() { # $1=post path $2=dest
 post_body() { # $1=html $2=version $3=dest(body only) $4=url for messages
   # 200 で別ページ（ログイン画面・プロキシ）が返ると定型句が無く OUTDATED に化けるので、見出しで対象の告知か確かめる。
   # 「Ruby 4.0.3」の部分一致だと 4.0.30 の記事が通るため、<title> の全体で比べる。
-  # 記事末尾の Recent News は他記事の抜粋（security fixes を含み得る）を出すので、本文 <div id="content"> から
-  # 最初の <section（無ければ </article>）までに切り詰める（行に依存しないよう 1 行にしてから切る）。
-  # 告知の体裁でない、または本文に文章が無ければレイアウト変更とみなし、黙って OUTDATED にしない
-  post_is_announcement "$1" "$2" &&
-    tr '\n' ' ' <"$1" | sed -E 's/.*<div id="content">//; s/<\/article>.*//; s/<section .*//' >"$3" &&
-    has_body_text "$3" && return 0
-  echo "ERROR: unexpected content from $4 (not the announcement for $2, or no article body)" >&2
+  # 告知の体裁でない、終端が無い、または本文に文章が無ければレイアウト変更とみなし、黙って OUTDATED にしない
+  post_is_announcement "$1" "$2" && extract_body "$1" "$3" && has_body_text "$3" && return 0
+  echo "ERROR: unexpected content from $4 (not the announcement for $2, no end of the article, or no paragraph with text)" >&2
   exit 2
 }
 
 post_is_announcement() { # $1=html $2=version
-  # 見出し・本文の目印・本文の終端（Recent News の <section か </article>）が揃って初めて告知とみなす。
-  # 終端が無いと sed がページ末尾まで本文に含め、フッターの文字で本文ありに化ける
-  grep -qF "<title>Ruby $2 Released" "$1" && grep -qF '<div id="content">' "$1" && grep -qE '<section |</article>' "$1"
+  grep -qF "<title>Ruby $2 Released" "$1" && grep -qF '<div id="content">' "$1"
 }
 
-has_body_text() { # $1=body html -> true when a paragraph with text is present
-  # 告知は Markdown 生成でリード文「Ruby X has been released.」が必ず <p> になる。見出しだけの応答を本文ありにしない
-  # （空の <div id="content"> でも閉じタグが残るので、ファイルサイズでは空を検出できない）
-  grep -q '<p[ >]' "$1" && sed 's/<[^>]*>//g' "$1" | grep -q '[^[:space:]]'
+extract_body() { # $1=html $2=dest(body only) -> false when no end marker follows the body
+  # 記事末尾の Recent News は他記事の抜粋（security fixes を含み得る）を出すので、本文 <div id="content"> から
+  # 最初の <section（無ければ </article>）までに切り詰める（行に依存しないよう 1 行にしてから切る）。
+  # 終端はページ全体ではなく本文の後で探す。前にある <section（ナビ等）で揃ったことにすると、
+  # 本文がページ末尾（フッター）まで伸びてその文字で本文ありに化ける
+  tr '\n' ' ' <"$1" | sed -E 's/.*<div id="content">//' >"$2.rest"
+  grep -qE '<section |</article>' "$2.rest" || return 1
+  sed -E 's/<\/article>.*//; s/<section .*//' "$2.rest" >"$2"
+}
+
+has_body_text() { # $1=body html -> true when some paragraph has text
+  # 告知は Markdown 生成でリード文「Ruby X has been released.」が必ず <p> になる。見出しだけ・空の <p></p> を本文ありにしない
+  # （本文全体からタグを除く方式だと <h1> の文字で通る。段落単位の非貪欲一致は sed に無いので、必須ツールの ruby で見る）
+  "$SYSTEM_RUBY" -e 'exit File.read(ARGV[0], encoding: "UTF-8").scrub.scan(%r{<p[ >].*?</p>}m).any? { |p| p.gsub(/<[^>]*>/, "") =~ /\S/ }' "$1"
 }
 
 post_mentions_security() { # $1=version
@@ -407,9 +440,20 @@ render_table() { # $1=judged tsv
 
 rbenv_install_cmd() { # $1=version
   if grep -qx "$1" "$RUBY_BUILD_LIST"; then
-    echo "rbenv install $1"
+    echo "rbenv install $1$(rbenv_existing_dir_hint "$1")"
   else
-    echo "brew upgrade ruby-build && rbenv install $1"
+    echo "brew upgrade ruby-build && rbenv install $1$(rbenv_existing_dir_hint "$1")"
+  fi
+}
+
+rbenv_existing_dir_hint() { # $1=version -> note when versions/<version>/bin already exists, else nothing
+  # ruby-build は versions/<ver>/bin があると既存扱いで止まる（対話なら確認、非対話なら exit 1。--force で上書き）。
+  # 別の版を指すリンクなら上書きではなく付け替えが要るので、何が動くかを添える
+  local v
+  [ -d "$RBENV_ROOT/versions/$1/bin" ] || return 0
+  v="$(version_dir_name "$RBENV_ROOT/versions/$1")"
+  if [ "$v" = "$1" ]; then printf ' (already installed, skip the install)'
+  else printf ' (versions/%s already exists%s; rename it first)' "$1" "${v:+ and runs $v}"
   fi
 }
 
@@ -452,13 +496,14 @@ print_actions() { # $1=judged tsv
     case "$status" in
       NEEDS_UPDATE) remediation_for_update "$src" "$ver" "$fixed" "$loc" ;;
       EOL) printf -- '- %s %s (%s): line %s ended %s, move to a supported line (see https://www.ruby-lang.org/en/downloads/branches/)\n' "$src" "$ver" "$loc" "${ver%.*}" "$end" ;;
-      UNRESOLVED | UNKNOWN) printf -- '- %s has "%s" (%s), check manually\n' "$loc" "$ver" "$(manual_check_reason "$status" "$latest")" ;;
+      UNRESOLVED | UNKNOWN) printf -- '- %s has "%s" (%s), check manually\n' "$loc" "$ver" "$(manual_check_reason "$status" "$latest" "$ver")" ;;
     esac
   done <"$1"
 }
 
-manual_check_reason() { # $1=status $2=latest of the line ("-" when the line is unknown)
-  if [ "$1" = "UNRESOLVED" ]; then echo "not an exact x.y.z"
+manual_check_reason() { # $1=status $2=latest of the line ("-" when the line is unknown) $3=version
+  if [ "$3" = "?" ]; then echo "ruby does not run" # PATH 行と rbenv/asdf 行で、実体の版が取れなかった印
+  elif [ "$1" = "UNRESOLVED" ]; then echo "not an exact x.y.z"
   elif [ "$2" = "-" ]; then echo "no such release line in releases.yml"
   else echo "not in releases.yml (unreleased or typo)"
   fi
@@ -474,7 +519,9 @@ print_bundled_info() {
   # Apple 同梱の ruby は OS 更新で入れ替わるので判定結果は表示だけ（exit code に含めない）
   local rows="$WORKDIR/bundled.tsv"
   [ -x "$SYSTEM_RUBY" ] || return 0
-  printf 'bundled\t%s\t%s\n' "$(ruby_version_of "$SYSTEM_RUBY")" "$SYSTEM_RUBY" | judge_rows >"$rows"
+  # 参考表示は設計上 exit code に含めないので、その告知取得の失敗（exit 2）で管理対象の結果（0/1）を消さない
+  printf 'bundled\t%s\t%s\n' "$(ruby_version_of "$SYSTEM_RUBY")" "$SYSTEM_RUBY" | judge_rows >"$rows" ||
+    { echo "WARNING: bundled ruby was not judged (see the error above)" >&2; return 0; }
   echo
   echo "== Bundled runtimes (informational, updated by Apple) =="
   render_table "$rows"
