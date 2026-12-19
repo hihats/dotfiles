@@ -5,7 +5,7 @@
 - いつ: PR を作成した直後と、その PR のブランチを push するたび。ユーザーに頼まれなくても行う
 - 対象 PR: PR は **URL** で持ち回る。作成直後は `gh pr create` が出力した URL。
   push 後は `gh pr list --head <ブランチ> --state open --json url,baseRefName,headRepositoryOwner` で解決し、fork（`gh repo view --json parent` が null でない）なら `--repo <parent>` でも探す。
-  候補は `headRepositoryOwner.login` が push 先（`git remote get-url origin` の owner）と一致するものに絞る（`--head` はブランチ名だけで絞るので、別 fork の同名ブランチが混ざる）。
+  候補は `headRepositoryOwner.login` が push 先（push に使ったリモートの `git remote get-url --push <リモート>` の owner。fetch URL が upstream で pushurl が fork の構成があるため）と一致するものに絞る（`--head` はブランチ名だけで絞るので、別 fork の同名ブランチが混ざる）。
   候補が複数（同じ head で base が違う PR）ならユーザーに聞く。以後の `gh pr view` には URL を渡す。
   番号や引数なしの `gh pr view` は `gh` の既定リポジトリや現在のブランチに依存するので、fork PR で取り違え得る
 - 前提: 作業ツリーがきれい（`git status --porcelain` が空）で、`HEAD` が PR の head（`gh pr view <PR URL> --json headRefOid -q .headRefOid`）と一致していること。
@@ -32,6 +32,7 @@
 - `--trust` は付けない。未信頼のリポジトリでもレビューは走り、読まれないのはプロジェクトの config と MCP だけ。
   `--trust` は将来のセッションにも残り、MCP を sandbox の外で動かし得るので、信頼を保存するかはユーザーに確認してから
 - 確認: 指摘ごとにコード・再現・公式資料で検証し（claims.md）、妥当 / 見送りと理由を表で報告する。各ラウンドでユーザーの「進めて」を待つ（自走しない）
-- 修正: 承認後にプランモード → 修正 → 1 コミット（Why）→ push → もう一度 `codex review`。新規指摘がゼロ、または残りが見送りだけになったら終了
+- 修正: 承認後にプランモード → 修正 → 1 コミット（Why）→ push → もう一度 `codex review`。
+  妥当と判断した指摘が未解決で残っておらず、新規指摘も無い（残りは見送りだけ）になったら終了。直したつもりの指摘が同じ内容で再出したら未解決として扱う
 - 記録: 指摘と対応（直した / 見送った理由）を 1 ラウンド 1 件で PR コメントに投稿する。投稿前にユーザーの確認を取る
 - Codex の指摘が誤りなら根拠を添えて見送る。妥当と判断した指摘は、自分の設計が原因でもそう書く
