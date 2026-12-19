@@ -3,23 +3,25 @@
 ## PR のコードレビューは Codex に出させ、Claude が確認ループを回す
 
 - いつ: PR を作成した直後と、その PR のブランチを push するたび。ユーザーに頼まれなくても行う
-- 対象 PR: PR は **URL** で持ち回る。作成直後は `gh pr create` が出力した URL。
-  push 後は、push 先を起点に解決する: push 先リポジトリ `P` は push に使ったリモートの `git remote get-url --push <リモート>` の `owner/repo`、
-  push 先ブランチ `H` は push の refspec の右側（`HEAD:review/topic` なら `review/topic`。無指定なら現在のブランチ）。
-  `gh pr list --repo P --head H --state open --json url,baseRefName,headRepositoryOwner` で探し、
-  `gh repo view P --json parent -q '.parent | select(. != null) | "\(.owner.login)/\(.name)"'` が返れば（fork）その親でも `--repo <親>` で探す。
-  候補は `headRepositoryOwner.login` が `P` の owner と一致するものに絞る（`--head` はブランチ名だけで絞るので、別 fork の同名ブランチが混ざる）。
-  候補が複数（同じ head で base が違う PR）ならユーザーに聞く。以後の `gh pr view` には URL を渡す。
-  `--repo` と `P` を毎回明示するのは、`gh` の暗黙のリポジトリが `GH_REPO` や既定リポジトリの設定で別を指し得るため。
-  fetch URL が upstream で pushurl が fork の構成があるので、`P` は `--push` で取る。
-  番号や引数なしの `gh pr view` は `gh` の既定リポジトリや現在のブランチに依存するので、fork PR で取り違え得る
+- 対象 PR: PR は **URL** で持ち回る。作成直後は `gh pr create` が出力した URL。以後の `gh pr view` には URL を渡す
+  （番号や引数なしだと `gh` の既定リポジトリや現在のブランチに依存し、fork PR で取り違える）。
+  URL を失ったとき（セッション再開など）だけ、次の 1 回で推定し、1 件に絞れなければユーザーに URL を聞く（「PR なし」とは判断しない）:
+  push 先 `P` = push に使ったリモートの `git remote get-url --push <リモート>` を `HOST/OWNER/REPO` の形にしたもの
+  （fetch URL が upstream で pushurl が fork の構成があるので `--push`）、
+  push 先ブランチ `H` = 直前の push の `git push --porcelain` の `<to>`（無ければ現在のブランチ。`remote.<name>.push` や refspec で宛先は変わり得る）。
+  `gh pr list --repo P --head H --state open -L 100 --json url,headRepositoryOwner` を `P` と、
+  `gh repo view P --json parent -q '.parent | select(. != null) | "\(.owner.login)/\(.name)"'` が返す親（`HOST/` を付ける）で引き、
+  `headRepositoryOwner.login` が `P` の owner と一致する候補が 1 件ならそれ（`--head` はブランチ名だけで絞るので、別 fork の同名ブランチが混ざる）。
+  `--repo` を `HOST/` 込みで明示するのは、`gh` の暗黙のリポジトリが `GH_REPO` や `GH_HOST` で別を指し得るため。`-L 100` は既定 30 件のあとに絞ると漏れるため。
+  fork ネットワークの親以外を target にした PR は見つからないので、その場合も聞く
 - 前提: 作業ツリーがきれい（`git status --porcelain` が空）で、`HEAD` が PR の head（`gh pr view <PR URL> --json headRefOid -q .headRefOid`）と一致していること。
   違えば止めて状態を報告し、どうするかをユーザーに聞く（前提の確認は読み取りだけ。無関係な編集を PR に載せない）。
   Codex は作業ツリーと merge-base を比べるので、未コミットの編集が指摘に混ざる（または pushed な欠陥を隠す）
 - 比較先: PR の base（`gh pr view <PR URL> --json baseRefName -q .baseRefName`）。リポジトリの既定ブランチではない（スタック PR では親 PR の差分が混ざる）。
-  target は PR URL の `owner/repo`。fetch 元は、`git remote get-url <リモート>`（fetch URL。`--push` ではない）がその `owner/repo` を指すリモートがあればその名前
+  target は PR URL の `HOST/OWNER/REPO`。fetch 元は、`git remote get-url <リモート>`（fetch URL。`--push` ではない）がその `HOST/OWNER/REPO` を指すリモートがあればその名前
+  （ホスト込みで照合するのは、GitHub.com と GHE の同名リポジトリを区別するため）
   （`git remote -v` は push URL の行も出すが、`git fetch` が使うのは fetch URL）、
-  無ければ `gh repo view <owner/repo> --json sshUrl,url` のうち `origin` と同じプロトコル（`git@` か `https://`）の URL
+  無ければ `gh repo view <HOST/OWNER/REPO> --json sshUrl,url` のうち `origin` と同じプロトコル（`git@` か `https://`）の URL
   （Web URL からの HTTPS 固定だと、SSH のみで使っている私有リポジトリで fetch が失敗する）。
   worktree 固有の専用 ref に取って SHA を固定し、リポジトリのルート（worktree 中はその worktree）で、1 本の `&&` 連結で実行する:
   `git fetch <fetch元> "+refs/heads/${B}:refs/worktree/codex-review/base" && BASE=$(git rev-parse refs/worktree/codex-review/base) && codex review --base "$BASE" >"$out" 2>&1`。
