@@ -116,16 +116,28 @@ discover_version_dirs() { # $1=source $2=dir holding one install per subdirector
   [ -d "$2" ] || return 0
   for d in "$2"/*/; do
     [ -d "$d" ] || continue
-    v="$(version_dir_name "$d")"
+    v="$(install_dir_version "$1" "$d")"
     printf '%s\t%s\t%s\n' "$1" "${v:-?}" "$d"
   done
 }
 
+install_dir_version() { # $1=source (rbenv / asdf) $2=install dir -> x.y.z / "incomplete" / nothing
+  # asdf は install-locks/ruby/<名前> が残る版を未完了として一覧から外す（asdf internal/installs/installs.go、v0.20.2）。
+  # bin/ruby が動いても途中までの実体なので OK にしない
+  if [ "$1" = asdf ] && asdf_incomplete "$(basename "$2")"; then echo "incomplete"
+  else version_dir_name "$2"
+  fi
+}
+
+asdf_incomplete() { [ -e "$ASDF_DIR/install-locks/ruby/$1" ]; } # $1=install dir name
+
 version_dir_name() { # $1=version dir -> x.y.z, or nothing when bin/ruby does not run
   # versions/ 直下はシンボリックリンクでもよい（rbenv README）。「4.0.3」という名前のリンクが別の版を指すこともあるので
-  # 名前ではなく実体に聞く。名前で代用すると bin/ruby の無い空ディレクトリが OK に化けるので、動かなければ空を返す。
+  # 名前ではなく実体に聞く。名前で代用すると bin/ruby の無い空ディレクトリが OK に化け、失敗した実行の出力を採用すると
+  # 壊れた実体が OK に化けるので、実行が成功したときだけ返す（PATH 行と同じ）。常に 0 で返し、呼び元の set -e に当てない。
   # global の照合（rbenv_global_hint）は名前のまま
-  ruby_version_of "$1/bin/ruby" || true
+  local v
+  if v="$(ruby_version_of "$1/bin/ruby")"; then echo "$v"; fi
 }
 
 discover_path() {
@@ -239,7 +251,7 @@ pin_install_state() { # $1=version $2=manager -> " (installed…)" / " (NOT inst
   dir="$(pin_install_dir "$1" "$2")"
   [ -n "$dir" ] || return 0 # 管理ツールが無い、または値がパスにならないときは判定できないので、偽らずに何も出さない
   [ -d "$dir" ] || { echo " (NOT installed)"; return 0; }
-  installed_note "$dir" "$1"
+  installed_note "$(install_dir_version "$2" "$dir")" "$1"
 }
 
 pin_install_dir() { # $1=version $2=manager -> install dir of that manager, or nothing
@@ -256,13 +268,12 @@ is_single_path_element() { # $1=name -> true for a plain directory entry name (r
   case "$1" in "" | . | .. | */*) return 1 ;; esac
 }
 
-installed_note() { # $1=install dir $2=pinned version
+installed_note() { # $1=what the install dir runs ("" / incomplete / x.y.z) $2=pinned version
   # ディレクトリ名が版でもリンク先は別の版であり得る。ピン行の STATUS はピンの値のままで、実体は rbenv/asdf の行が判定する
-  local v
-  v="$(version_dir_name "$1")"
-  if [ -z "$v" ]; then echo " (installed, but bin/ruby does not run)"
-  elif [ "$v" = "$2" ]; then echo " (installed)"
-  else echo " (installed, runs $v)"
+  if [ -z "$1" ]; then echo " (installed, but bin/ruby does not run)"
+  elif [ "$1" = incomplete ]; then echo " (installed, but asdf marks it incomplete)"
+  elif [ "$1" = "$2" ]; then echo " (installed)"
+  else echo " (installed, runs $1)"
   fi
 }
 
@@ -321,18 +332,20 @@ post_is_announcement() { # $1=html $2=version
 
 extract_body() { # $1=html $2=dest(body only) -> false when no end marker follows the body
   # 記事末尾の Recent News は他記事の抜粋（security fixes を含み得る）を出すので、本文 <div id="content"> から
-  # 最初の <section（無ければ </article>）までに切り詰める（行に依存しないよう 1 行にしてから切る）。
-  # 終端はページ全体ではなく本文の後で探す。前にある <section（ナビ等）で揃ったことにすると、
-  # 本文がページ末尾（フッター）まで伸びてその文字で本文ありに化ける
+  # 最初の <section までに切り詰める（行に依存しないよう 1 行にしてから切る）。
+  # 本文の終端は記事の閉じ </article> で、本文の後に要る（_layouts/news_post.html: content → Recent News の <section →
+  # </article>。フッターは外）。<section を終端の候補にすると、フッター内の <section でも揃ったことになり、
+  # 空の本文がフッターの段落で本文ありに化ける
   tr '\n' ' ' <"$1" | sed -E 's/.*<div id="content">//' >"$2.rest"
-  grep -qE '<section |</article>' "$2.rest" || return 1
+  grep -qF '</article>' "$2.rest" || return 1
   sed -E 's/<\/article>.*//; s/<section .*//' "$2.rest" >"$2"
 }
 
 has_body_text() { # $1=body html -> true when some paragraph has text
   # 告知は Markdown 生成でリード文「Ruby X has been released.」が必ず <p> になる。見出しだけ・空の <p></p> を本文ありにしない
-  # （本文全体からタグを除く方式だと <h1> の文字で通る。段落単位の非貪欲一致は sed に無いので、必須ツールの ruby で見る）
-  "$SYSTEM_RUBY" -e 'exit File.read(ARGV[0], encoding: "UTF-8").scrub.scan(%r{<p[ >].*?</p>}m).any? { |p| p.gsub(/<[^>]*>/, "") =~ /\S/ }' "$1"
+  # （本文全体からタグを除く方式だと <h1> の文字で通る。段落単位の非貪欲一致は sed に無いので、必須ツールの ruby で見る）。
+  # &nbsp; のような文字参照は空白を表し得るので、デコードせず参照ごと除いてから文字が残るかを見る（リード文は参照だけでは書けない）
+  "$SYSTEM_RUBY" -e 'exit File.read(ARGV[0], encoding: "UTF-8").scrub.scan(%r{<p[ >].*?</p>}m).any? { |p| p.gsub(/<[^>]*>|&[#\w]+;/, "") =~ /\S/ }' "$1"
 }
 
 post_mentions_security() { # $1=version
@@ -439,22 +452,25 @@ render_table() { # $1=judged tsv
 }
 
 rbenv_install_cmd() { # $1=version
-  if grep -qx "$1" "$RUBY_BUILD_LIST"; then
-    echo "rbenv install $1$(rbenv_existing_dir_hint "$1")"
-  else
-    echo "brew upgrade ruby-build && rbenv install $1$(rbenv_existing_dir_hint "$1")"
+  # ruby-build は versions/<ver>/bin があると既存扱いで止まる（対話なら確認、非対話なら exit 1。--force で上書き）。
+  # 修正版が既に動くなら入れ直す必要は無く、別の版を指すリンクなら上書きではなく付け替えが要るので、
+  # install コマンドをそのまま出さずに案内と分ける
+  local v
+  v="$(rbenv_existing_version "$1")"
+  if [ "$v" = "$1" ]; then echo "already installed (versions/$1)"
+  else echo "${v:+rename versions/$1 (runs $v) first, then }$(ruby_build_upgrade_prefix "$1")rbenv install $1"
   fi
 }
 
-rbenv_existing_dir_hint() { # $1=version -> note when versions/<version>/bin already exists, else nothing
-  # ruby-build は versions/<ver>/bin があると既存扱いで止まる（対話なら確認、非対話なら exit 1。--force で上書き）。
-  # 別の版を指すリンクなら上書きではなく付け替えが要るので、何が動くかを添える
+rbenv_existing_version() { # $1=version -> what versions/<version>/bin/ruby runs ("?" when it does not run), or nothing when absent
   local v
   [ -d "$RBENV_ROOT/versions/$1/bin" ] || return 0
   v="$(version_dir_name "$RBENV_ROOT/versions/$1")"
-  if [ "$v" = "$1" ]; then printf ' (already installed, skip the install)'
-  else printf ' (versions/%s already exists%s; rename it first)' "$1" "${v:+ and runs $v}"
-  fi
+  echo "${v:-?}"
+}
+
+ruby_build_upgrade_prefix() { # $1=version -> "brew upgrade ruby-build && " when ruby-build does not know the version
+  grep -qx "$1" "$RUBY_BUILD_LIST" || printf 'brew upgrade ruby-build && '
 }
 
 rbenv_global_hint() { # $1=version dir $2=fixed -> " and rbenv global <fixed>" when $1 is the global
@@ -503,6 +519,7 @@ print_actions() { # $1=judged tsv
 
 manual_check_reason() { # $1=status $2=latest of the line ("-" when the line is unknown) $3=version
   if [ "$3" = "?" ]; then echo "ruby does not run" # PATH 行と rbenv/asdf 行で、実体の版が取れなかった印
+  elif [ "$3" = "incomplete" ]; then echo "asdf marks the install incomplete, rerun asdf install"
   elif [ "$1" = "UNRESOLVED" ]; then echo "not an exact x.y.z"
   elif [ "$2" = "-" ]; then echo "no such release line in releases.yml"
   else echo "not in releases.yml (unreleased or typo)"

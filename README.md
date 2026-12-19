@@ -184,9 +184,9 @@ brew tap hihats/tap
 brew install hihats/tap/check-ruby-versions
 ```
 
-点検対象: Homebrewの`ruby`/`ruby@N.N`、`~/.rbenv/versions`（シンボリックリンクは実体の版で判定）、PATH上のその他のruby、asdfの`ruby`、`~/github`配下（深さ3）の`.ruby-version`/`.tool-versions`/`Gemfile`の`ruby "x.y.z"`。`/usr/bin/ruby`はAppleが更新するので参考表示のみ。ピン行の`SOURCE`は`pin:rbenv`/`pin:asdf`で、そのピンをどのツール基準でインストール状態と更新手順を判定したかを示す。`.tool-versions`はasdf。`.ruby-version`と`Gemfile`はPATH上で最初に現れるrbenv/asdfの`ruby`のshimのツール（その前に別のrubyがあっても。asdfは`~/.asdfrc`で`legacy_version_file = yes`のときだけ読む）で、shimが無ければrbenv、rbenvも無ければasdf。どれでもなければ`pin`で、手順は一般形になる。asdfが無いMacでは`.tool-versions`のピンに実行できる手順が無い旨を出す。`(installed, runs 3.3.9)`は、ピンの版のディレクトリがシンボリックリンクなどで別の版を起動していることを示す。`(installed, but bin/ruby does not run)`は版のディレクトリはあるが`bin/ruby`が動かないこと。`/`を含むなど1つのパス要素でないピン値は、インストール状態を見ない。
+点検対象: Homebrewの`ruby`/`ruby@N.N`、`~/.rbenv/versions`（シンボリックリンクは実体の版で判定）、PATH上のその他のruby、asdfの`ruby`、`~/github`配下（深さ3）の`.ruby-version`/`.tool-versions`/`Gemfile`の`ruby "x.y.z"`。`/usr/bin/ruby`はAppleが更新するので参考表示のみ。ピン行の`SOURCE`は`pin:rbenv`/`pin:asdf`で、そのピンをどのツール基準でインストール状態と更新手順を判定したかを示す。`.tool-versions`はasdf。`.ruby-version`と`Gemfile`はPATH上で最初に現れるrbenv/asdfの`ruby`のshimのツール（その前に別のrubyがあっても。asdfは`~/.asdfrc`で`legacy_version_file = yes`のときだけ読む）で、shimが無ければrbenv、rbenvも無ければasdf。どれでもなければ`pin`で、手順は一般形になる。asdfが無いMacでは`.tool-versions`のピンに実行できる手順が無い旨を出す。`(installed, runs 3.3.9)`は、ピンの版のディレクトリがシンボリックリンクなどで別の版を起動していることを示す。`(installed, but bin/ruby does not run)`は版のディレクトリはあるが`bin/ruby`が動かないこと、`(installed, but asdf marks it incomplete)`はasdfの`install-locks`が残っていてasdf自身が未完了扱いにする版であること。`/`を含むなど1つのパス要素でないピン値は、インストール状態を見ない。
 
-判定は[www.ruby-lang.org](https://github.com/ruby/www.ruby-lang.org)の`_data/releases.yml`（リリース一覧）と`_data/branches.yml`（系列の保守状況）に基づく。Nodeの`index.json`と違いリリース一覧にセキュリティリリースのフラグが無いので、手元より新しい同系列のリリース告知を取得し、本文が「security fix」「vulnerabilit」「CVE-」のいずれかを含めばセキュリティリリースとみなす。告知の取得は手元より新しいリリースの分だけ（通常1〜5件、全体で3秒程度）。告知が取得できない、該当バージョンの告知でない（プロキシやログイン画面が返る）、本文の後に告知の終端が無い、文字のある段落が無い、または`releases.yml`に告知URLが無い場合は exit 2 で止まり、OK/OUTDATED には化けない。
+判定は[www.ruby-lang.org](https://github.com/ruby/www.ruby-lang.org)の`_data/releases.yml`（リリース一覧）と`_data/branches.yml`（系列の保守状況）に基づく。Nodeの`index.json`と違いリリース一覧にセキュリティリリースのフラグが無いので、手元より新しい同系列のリリース告知を取得し、本文が「security fix」「vulnerabilit」「CVE-」のいずれかを含めばセキュリティリリースとみなす。告知の取得は手元より新しいリリースの分だけ（通常1〜5件、全体で3秒程度）。告知が取得できない、該当バージョンの告知でない（プロキシやログイン画面が返る）、本文の後に記事の終端（`</article>`）が無い、文字参照を除いて文字のある段落が無い、または`releases.yml`に告知URLが無い場合は exit 2 で止まり、OK/OUTDATED には化けない。
 
 | STATUS | 意味 | exit code |
 | --- | --- | --- |
@@ -194,10 +194,10 @@ brew install hihats/tap/check-ruby-versions
 | OUTDATED | 最新ではないが、手元より新しいセキュリティリリースは無い | 0 |
 | NEEDS_UPDATE | 手元より新しいセキュリティリリースがある（`SECURITY_FIX`列がその版） | 1 |
 | EOL | 系列の保守が終了（`LATEST`/`SECURITY_FIX`は出さない。同系列に上げても解決しないため） | 1 |
-| UNRESOLVED | `4.1.0-preview2`や`~> 3.3`など x.y.z 形式でないピン、または`?`（rubyが実行できない実体や`bin/ruby`の無いディレクトリ）。手で確認 | 0 |
+| UNRESOLVED | `4.1.0-preview2`や`~> 3.3`など x.y.z 形式でないピン、`?`（rubyが実行できない実体や`bin/ruby`の無いディレクトリ）、または`incomplete`（asdfが未完了扱いにするインストール）。手で確認 | 0 |
 | UNKNOWN | その系列、またはそのバージョンが`releases.yml`に無い（typoや未リリース）。EOL系列でも未掲載ならUNKNOWN（`releases.yml`の掲載を正とする）。手で確認 | 0 |
 
-`LINE_EOL`の`~`付きは`expected_eol_date`（予定）。スクリプトは修復しない。末尾の`Actions`に出るコマンドを確認して実行する。`brew list`が失敗したときは警告を出して表まで出し、Homebrewのrubyは PATH にあるものだけ判定して、NEEDS_UPDATE/EOL が無ければ点検未完了として exit 2 になる。参考表示の`/usr/bin/ruby`の告知が取れないときは警告だけで、exit code は管理対象の行で決まる。`rbenv install X`の`versions/X`が既にあるときは、既存ディレクトリが起動する版を注記する（ruby-buildは既存の名前では止まる）。
+`LINE_EOL`の`~`付きは`expected_eol_date`（予定）。スクリプトは修復しない。末尾の`Actions`に出るコマンドを確認して実行する。`brew list`が失敗したときは警告を出して表まで出し、Homebrewのrubyは PATH にあるものだけ判定して、NEEDS_UPDATE/EOL が無ければ点検未完了として exit 2 になる。参考表示の`/usr/bin/ruby`の告知が取れないときは警告だけで、exit code は管理対象の行で決まる。`rbenv install X`の`versions/X`が既にあるときは、修正版が既に動くなら`already installed`だけを出し、別の版が入っていれば先に付け替える案内を出す（ruby-buildは既存の名前では止まる）。
 
 ```bash
 brew upgrade ruby-build               # rbenvが新しい版を知らない（definition not found）とき
