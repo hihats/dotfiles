@@ -233,8 +233,10 @@ installed_legacy_manager() { # -> rbenv if installed, else asdf if it reads lega
 }
 
 pin_versions_of() { # $1=pin file -> one version per line
+  # CRLF（Windows で編集）だと awk の最終フィールドに \r が残って x.y.z に見えなくなるので、読む前に落とす。
+  # .ruby-version は tr -d '[:space:]' で既に落ちている
   case "$(basename "$1")" in
-    .tool-versions) awk '$1 == "ruby" { sub(/#.*/, ""); for (i = 2; i <= NF; i++) print $i }' "$1" ;;
+    .tool-versions) tr -d '\r' <"$1" | awk '$1 == "ruby" { sub(/#.*/, ""); for (i = 2; i <= NF; i++) print $i }' ;;
     Gemfile) gemfile_ruby_pin "$1" ;;
     *) head -1 "$1" | tr -d '[:space:]' | sed 's/^ruby-//' ;;
   esac
@@ -243,7 +245,7 @@ pin_versions_of() { # $1=pin file -> one version per line
 gemfile_ruby_pin() { # $1=Gemfile
   # 「ruby "3.3.0"」だけを拾う。「ruby file: ".ruby-version"」は .ruby-version 側で数えるので無視し、
   # 「~> 3.3」のような制約は x.y.z でないので後段で UNRESOLVED になる
-  awk '$1 == "ruby" && $2 !~ /^file:/ { gsub(/["'"'"',]/, "", $2); print $2; exit }' "$1"
+  tr -d '\r' <"$1" | awk '$1 == "ruby" && $2 !~ /^file:/ { gsub(/["'"'"',]/, "", $2); print $2; exit }'
 }
 
 pin_install_state() { # $1=version $2=manager -> " (installed…)" / " (NOT installed)" / "" when it cannot be told
@@ -512,18 +514,28 @@ print_actions() { # $1=judged tsv
     case "$status" in
       NEEDS_UPDATE) remediation_for_update "$src" "$ver" "$fixed" "$loc" ;;
       EOL) printf -- '- %s %s (%s): line %s ended %s, move to a supported line (see https://www.ruby-lang.org/en/downloads/branches/)\n' "$src" "$ver" "$loc" "${ver%.*}" "$end" ;;
-      UNRESOLVED | UNKNOWN) printf -- '- %s has "%s" (%s), check manually\n' "$loc" "$ver" "$(manual_check_reason "$status" "$latest" "$ver")" ;;
+      UNRESOLVED | UNKNOWN) printf -- '- %s has "%s" (%s), check manually\n' "$loc" "$ver" "$(manual_check_reason "$status" "$latest" "$src" "$ver")" ;;
     esac
   done <"$1"
 }
 
-manual_check_reason() { # $1=status $2=latest of the line ("-" when the line is unknown) $3=version
-  if [ "$3" = "?" ]; then echo "ruby does not run" # PATH 行と rbenv/asdf 行で、実体の版が取れなかった印
-  elif [ "$3" = "incomplete" ]; then echo "asdf marks the install incomplete, rerun asdf install"
+manual_check_reason() { # $1=status $2=latest of the line ("-" when the line is unknown) $3=source $4=version
+  local reason
+  reason="$(discovered_state_reason "$3" "$4")"
+  if [ -n "$reason" ]; then echo "$reason"
   elif [ "$1" = "UNRESOLVED" ]; then echo "not an exact x.y.z"
   elif [ "$2" = "-" ]; then echo "no such release line in releases.yml"
   else echo "not in releases.yml (unreleased or typo)"
   fi
+}
+
+discovered_state_reason() { # $1=source $2=version -> reason when VERSION is a state marker of a discovered runtime, else nothing
+  # VERSION 列は引数やピンではユーザー入力なので、実体の状態の印（? / incomplete）は実体の行だけで読む。
+  # 引数やピンに同じ文字列が来ても x.y.z でない値として扱う
+  case "$1:$2" in
+    rbenv:? | asdf:? | PATH:?) echo "ruby does not run" ;;
+    asdf:incomplete) echo "asdf marks the install incomplete, rerun asdf install" ;;
+  esac
 }
 
 count_status() { # $1=judged tsv $2..=statuses
