@@ -39,13 +39,18 @@ ln -sf ~/github/hihats/dotfiles/.agents/rules/claims.md ~/.claude/rules/claims.m
 # 作業ディレクトリ相対で Read/Edit したファイルに照合されるため、ディレクトリ木で絞れない。親ディレクトリの
 # CLAUDE.md は配下のどの cwd からも読まれる（code.claude.com/docs/en/memory）
 mkdir -p ~/github/hihats
-# 手書きの CLAUDE.md が既にあれば、指示を黙って消さずにこのリンクだけ飛ばす（~/.claude/CLAUDE.md と同じく失敗にはしない。
-# 途中で exit すると以降の Claude hook・Codex・Neovim・direnv のリンクが張られない）。symlink なら張り直す。
+# 手書きの CLAUDE.md や、dotfiles 外の指示を指す symlink が既にあれば、黙って消したり張り替えたりせずにこのリンクだけ飛ばす
+# （~/.claude/CLAUDE.md と同じく失敗にはしない。途中で exit すると以降の Claude hook・Codex・Neovim・direnv のリンクが張られない）。
+# 張るのは、無いときと、既にこの repo のファイルを指す symlink（張り直し）のときだけ。
 # ディレクトリへの symlink だと -f だけでは辿って中に作るので -n で symlink 自体を置き換える
-if [ -e ~/github/hihats/CLAUDE.md ] && [ ! -L ~/github/hihats/CLAUDE.md ]; then
-  echo "WARNING: $HOME/github/hihats/CLAUDE.md exists and is not a symlink; left as is. Merge it into .claude/github-hihats.CLAUDE.md and rerun" >&2
+src=~/github/hihats/dotfiles/.claude/github-hihats.CLAUDE.md
+dst=~/github/hihats/CLAUDE.md
+if [ ! -e "$dst" ] && [ ! -L "$dst" ]; then
+  ln -sfn "$src" "$dst"
+elif [ -L "$dst" ] && [ "$(readlink "$dst")" = "$src" ]; then
+  ln -sfn "$src" "$dst"
 else
-  ln -sfn ~/github/hihats/dotfiles/.claude/github-hihats.CLAUDE.md ~/github/hihats/CLAUDE.md
+  echo "WARNING: $dst exists and is not managed by dotfiles; left as is. Merge it into .claude/github-hihats.CLAUDE.md and rerun" >&2
 fi
 mkdir -p ~/.claude/hooks
 ln -sf ~/github/hihats/dotfiles/.claude/hooks/inject-review-practices.sh ~/.claude/hooks/inject-review-practices.sh

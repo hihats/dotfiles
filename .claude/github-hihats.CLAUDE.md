@@ -8,10 +8,13 @@
   URL を失ったとき（セッション再開など）だけ、次の 1 回で推定し、1 件に絞れなければユーザーに URL を聞く（「PR なし」とは判断しない）:
   push 先 `P` = push に使ったリモートの `git remote get-url --push <リモート>` を `HOST/OWNER/REPO` の形にしたもの
   （fetch URL が upstream で pushurl が fork の構成があるので `--push`）、
-  push 先ブランチ `H` = 直前の push の `git push --porcelain` の `<to>`（無ければ現在のブランチ。`remote.<name>.push` や refspec で宛先は変わり得る）。
+  push 先ブランチ `H` = 直前の push の `git push --porcelain` の `<to>` から `refs/heads/` を剥がしたもの（`refs/heads/` 以外の ref なら推定を諦めて聞く。
+  push が無ければ現在のブランチ。`remote.<name>.push` や refspec で宛先は変わり得る）。
   `gh pr list --repo P --head H --state open -L 100 --json url,headRepositoryOwner` を `P` と、
   `gh repo view P --json parent -q '.parent | select(. != null) | "\(.owner.login)/\(.name)"'` が返す親（`HOST/` を付ける）で引き、
-  `headRepositoryOwner.login` が `P` の owner と一致する候補が 1 件ならそれ（`--head` はブランチ名だけで絞るので、別 fork の同名ブランチが混ざる）。
+  `headRepositoryOwner.login` が `P` の owner と一致する候補が 1 件ならその URL を提案し、ユーザーの確認を得てから使う
+  （`--head` はブランチ名だけで絞るので、別 fork の同名ブランチが混ざる。同じ head から親と兄弟 fork の両方に PR があると親の PR しか見つからず、
+  head SHA が同じなので前提確認では見分けられない）。
   `--repo` を `HOST/` 込みで明示するのは、`gh` の暗黙のリポジトリが `GH_REPO` や `GH_HOST` で別を指し得るため。`-L 100` は既定 30 件のあとに絞ると漏れるため。
   fork ネットワークの親以外を target にした PR は見つからないので、その場合も聞く
 - 前提: 作業ツリーがきれい（`git status --porcelain` が空）で、`HEAD` が PR の head（`gh pr view <PR URL> --json headRefOid -q .headRefOid`）と一致していること。
