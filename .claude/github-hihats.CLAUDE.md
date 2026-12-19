@@ -27,8 +27,8 @@
   無ければ `gh repo view <HOST/OWNER/REPO> --json sshUrl,url` のうち `origin` と同じプロトコル（`git@` か `https://`）の URL
   （Web URL からの HTTPS 固定だと、SSH のみで使っている私有リポジトリで fetch が失敗する）。
   worktree 固有の専用 ref に取って SHA を固定し、リポジトリのルート（worktree 中はその worktree）で、1 本の `&&` 連結で実行する:
-  `git fetch <fetch元> "+refs/heads/${B}:refs/worktree/codex-review/base" && BASE=$(git rev-parse refs/worktree/codex-review/base) && codex review --base "$BASE" >"$out" 2>&1`。
-  再実行も同じ `$BASE` を使う。
+  `git fetch <fetch元> "+refs/heads/${B}:refs/worktree/codex-review/base" && BASE=$(git rev-parse refs/worktree/codex-review/base) && echo "BASE=$BASE" && codex review --base "$BASE" >"$out" 2>&1`。
+  再実行も同じ SHA を使う。Bash ツールは呼び出し間で変数を保たないので、出力しておいた `BASE=` の値をそのまま渡す。
   `&&` で連結するのは、fetch の失敗で機械的に止めるため。Codex は無い ref を渡されると自分で `origin/<base>` に切り替えて続行するので、結果だけ見ても失敗に気づけない（実際に起きた）。
   変数を `${B}` と囲むのは、Bash ツールが zsh で、`"$B:refs/..."` の `:r` が修飾子に解釈されて `masterefs/...` になるため（実際に起きた）。
   `origin` の同名ブランチを使わないのは、fork PR では `origin` が fork で、古い同名ブランチがあると違う diff を見るため。
@@ -38,7 +38,7 @@
   `--base` と独自プロンプトは排他。`--json` / `-o` は無い
 - 出力: `codex review … >"$out" 2>&1; echo $?` のように stdout と stderr を `mktemp -d` 配下の 1 ファイルに保存し、exit status も記録する（進行ログは stderr に出る）。
   ただし base が解決できなくても exit は 0 で、stdout は「Review blocked …」の 1 行になるので、終了コードだけで成否を判断しない。
-  末尾に findings が無く blocked / `code-mode host` 等のエラーだけなら、`codex review --base "$BASE"` だけを同じ `$BASE` で 1 回だけ再実行し（`&&` 連結ごと再実行すると fetch し直して base が動き得る）、
+  末尾に findings が無く blocked / `code-mode host` 等のエラーだけなら、`codex review --base <出力しておいた SHA>` だけを 1 回だけ再実行し（`&&` 連結ごと再実行すると fetch し直して base が動き得る）、
   2 回目も同じならユーザーに報告する。
   実行中に `brew upgrade` で Codex が入れ替わるとこの状態になる（2026-12-20 に 0.177.4 → 0.179.0 で発生）
 - `--trust` は付けない。未信頼のリポジトリでもレビューは走り、読まれないのはプロジェクトの config と MCP だけ。

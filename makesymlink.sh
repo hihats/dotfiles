@@ -37,8 +37,8 @@ ln -sf ~/github/hihats/dotfiles/.claude/rules/worktree.md ~/.claude/rules/worktr
 ln -sf ~/github/hihats/dotfiles/.agents/rules/claims.md ~/.claude/rules/claims.md
 # ~/github/hihats/ 配下だけに効かせる Claude 専用の指示。~/.claude/rules/ は全プロジェクトに効き、paths: は
 # 作業ディレクトリ相対で Read/Edit したファイルに照合されるため、ディレクトリ木で絞れない。親ディレクトリの
-# CLAUDE.md は配下のどの cwd からも読まれる（code.claude.com/docs/en/memory）
-mkdir -p ~/github/hihats
+# CLAUDE.md は配下のどの cwd からも読まれる（code.claude.com/docs/en/memory）。
+# ~/github/hihats は作らない: この script の source はすべてその配下にあり、無ければ script 自体が成立しない
 # 手書きの CLAUDE.md や、dotfiles 外の指示を指す symlink が既にあれば、黙って消したり張り替えたりせずにこのリンクだけ飛ばす
 # （~/.claude/CLAUDE.md と同じく失敗にはしない。途中で exit すると以降の Claude hook・Codex・Neovim・direnv のリンクが張られない）。
 # 張るのは、無いときと、既にこの repo のファイルを指す symlink（張り直し）のときだけ。
