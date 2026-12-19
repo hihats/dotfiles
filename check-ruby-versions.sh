@@ -14,7 +14,7 @@
 # Exit:
 #   0 = 全て OK / OUTDATED（非セキュリティ更新のみ）
 #   1 = NEEDS_UPDATE か EOL が1件以上
-#   2 = 前提ツール不足、リリース情報または告知の取得・内容の不備
+#   2 = 前提ツール不足、リリース情報または告知の取得・内容の不備、点検の未完了（brew の一覧取得失敗。表は出す）
 
 set -euo pipefail
 
@@ -34,6 +34,7 @@ BRANCHES_JSON="$WORKDIR/branches.json"
 RELEASES_JSON="$WORKDIR/releases.json"
 RUBY_BUILD_LIST="$WORKDIR/ruby-build.txt"
 POSTS_DIR="$WORKDIR/posts"
+INCOMPLETE="$WORKDIR/incomplete" # discovery はパイプラインのサブシェルで動くので、未完了の印は変数ではなくファイルで伝える
 mkdir -p "$POSTS_DIR"
 
 # ---------- prerequisites ----------
@@ -89,25 +90,37 @@ ruby_executable_of() { # $1=ruby binary or shim -> path of the interpreter it ac
 discover_homebrew() {
   local list="$WORKDIR/brew-list.txt"
   command -v brew >/dev/null || return 0
-  # brew が壊れていると pipefail で discovery 全体が止まり、rbenv やピンの行まで消えるので、警告して続行する
-  HOMEBREW_NO_AUTO_UPDATE=1 brew list --versions >"$list" 2>/dev/null ||
-    { echo "WARNING: brew list failed, Homebrew rubies are not checked" >&2; return 0; }
+  # brew が壊れていると pipefail で discovery 全体が止まり、rbenv やピンの行まで消えるので、警告して続行する。
+  # 未完了の印で is_brew_ruby_path の除外を解き、PATH にある Homebrew Ruby は PATH 行として判定し、最後に exit 2 にする
+  HOMEBREW_NO_AUTO_UPDATE=1 brew list --versions >"$list" 2>/dev/null || {
+    echo "WARNING: brew list failed; Homebrew rubies are checked only where they appear on PATH" >&2
+    echo brew >>"$INCOMPLETE"
+    return 0
+  }
   awk '$1 ~ /^ruby(@[0-9.]+)?$/ {
       # 3.4.13_1 の _1 は Homebrew 側のリビジョンで Ruby の版ではない
       for (i = 2; i <= NF; i++) { v = $i; sub(/_[0-9]+$/, "", v); printf "homebrew:%s\t%s\tbrew formula %s\n", $1, v, $1 }
     }' "$list"
 }
 
-discover_rbenv() {
-  local dir="$RBENV_ROOT/versions" v
-  [ -d "$dir" ] || return 0
-  for v in "$dir"/*/; do
+discover_rbenv() { discover_version_dirs rbenv "$RBENV_ROOT/versions"; }
+
+discover_asdf() {
+  # asdf list ruby は空一覧（0.17 は exit 1）と設定読込などの失敗を exit code で区別できないので、
+  # インストール先（$ASDF_DATA_DIR/installs/ruby/<version>）を直接読む
+  discover_version_dirs asdf "$ASDF_DIR/installs/ruby"
+}
+
+discover_version_dirs() { # $1=source $2=dir holding one install per subdirectory
+  local v
+  [ -d "$2" ] || return 0
+  for v in "$2"/*/; do
     [ -d "$v" ] || continue
-    printf 'rbenv\t%s\t%s\n' "$(rbenv_version_name "$v")" "$v"
+    printf '%s\t%s\t%s\n' "$1" "$(version_dir_name "$v")" "$v"
   done
 }
 
-rbenv_version_name() { # $1=version dir -> x.y.z
+version_dir_name() { # $1=version dir -> x.y.z
   # versions/ 直下はシンボリックリンクでもよい（rbenv README）。「4.0.3」という名前のリンクが別の版を指すこともあるので
   # 名前ではなく実体に聞き、実行できないときだけ名前で代用する。global の照合（rbenv_global_hint）は名前のまま
   local v
@@ -136,8 +149,10 @@ is_managed_path() { # $1=interpreter path
 }
 
 is_brew_ruby_path() { # $1=path
-  # prefix 全体を除外すると /usr/local/bin/ruby の手動配置（Intel Mac）まで消えるので、ruby formula の配下に限る
+  # prefix 全体を除外すると /usr/local/bin/ruby の手動配置（Intel Mac）まで消えるので、ruby formula の配下に限る。
+  # brew の一覧が取れなかったときに Cellar 配下を除外すると、PATH で実行できる Homebrew Ruby まで見落とすので除外しない
   local brew_prefix
+  grep -qx brew "$INCOMPLETE" 2>/dev/null && return 1
   brew_prefix="$(brew --prefix 2>/dev/null || echo /nonexistent)"
   [[ "$1" == "$brew_prefix"/Cellar/ruby*/* ]] || [[ "$1" == "$brew_prefix"/opt/ruby*/* ]]
 }
@@ -150,14 +165,6 @@ is_version_manager_path() { # $1=path
 
 is_system_ruby_path() { # $1=path
   [ "$1" = "$SYSTEM_RUBY" ] || [ "$1" = "${SYSTEM_RUBY_REAL:-/nonexistent}" ]
-}
-
-discover_asdf() {
-  command -v asdf >/dev/null || return 0
-  asdf plugin list 2>/dev/null | grep -qx ruby || return 0
-  # asdf 0.17 は一覧が空だと exit 1 を返す（0.18 以降は 0）。pipefail 下で discovery 全体が止まり、ピンと引数の行まで消える
-  { asdf list ruby 2>/dev/null || true; } | tr -d ' *' | sed '/^$/d' |
-    awk '{ printf "asdf\t%s\tasdf:ruby\n", $1 }'
 }
 
 discover_pinned() {
@@ -180,10 +187,26 @@ emit_pin_from_file() { # $1=pin file
 }
 
 pin_manager_of() { # $1=pin file -> rbenv / asdf / "" (the tool that reads this pin on this machine)
-  # .tool-versions は asdf 専用。.ruby-version と Gemfile は rbenv と asdf の両方が読むので、入っている方を優先する
-  if [ "$(basename "$1")" = ".tool-versions" ]; then echo "asdf"
-  elif command -v rbenv >/dev/null; then echo "rbenv"
-  elif command -v asdf >/dev/null; then echo "asdf"
+  # .tool-versions は asdf 専用。.ruby-version と Gemfile は rbenv と asdf（legacy_version_file = yes のとき）が読み、
+  # 両方入っていれば PATH で先に来る shim の方が実際に使うので ruby の shim で決め、shim が無ければ入っている方
+  if [ "$(basename "$1")" = ".tool-versions" ]; then echo "asdf"; return 0; fi
+  case "$(command -v ruby 2>/dev/null || true)" in
+    "$RBENV_ROOT"/shims/*) echo "rbenv" ;;
+    "$ASDF_DIR"/shims/*) asdf_legacy_manager ;;
+    *) installed_legacy_manager ;;
+  esac
+}
+
+asdf_legacy_manager() { # -> "asdf" when asdf reads .ruby-version / Gemfile, else nothing (always returns 0)
+  # asdf の既定は legacy_version_file = no で、その場合 .ruby-version は asdf のピンではない（asdf docs: configuration）
+  if grep -qE '^[[:space:]]*legacy_version_file[[:space:]]*=[[:space:]]*yes' "${ASDF_CONFIG_FILE:-$HOME/.asdfrc}" 2>/dev/null; then
+    echo "asdf"
+  fi
+}
+
+installed_legacy_manager() { # -> rbenv if installed, else asdf if it reads legacy files, else nothing
+  if command -v rbenv >/dev/null; then echo "rbenv"
+  elif command -v asdf >/dev/null; then asdf_legacy_manager
   fi
 }
 
@@ -201,14 +224,17 @@ gemfile_ruby_pin() { # $1=Gemfile
   awk '$1 == "ruby" && $2 !~ /^file:/ { gsub(/["'"'"',]/, "", $2); print $2; exit }' "$1"
 }
 
-pin_install_state() { # $1=version $2=manager -> " (installed)" / " (NOT installed)" / "" when no manager
-  local dir
+pin_install_state() { # $1=version $2=manager -> " (installed)" / " (installed, runs X)" / " (NOT installed)" / "" when no manager
+  local dir v
   case "$2" in
     rbenv) dir="$RBENV_ROOT/versions/$1" ;;
     asdf) dir="$ASDF_DIR/installs/ruby/$1" ;;
     *) return 0 ;; # 管理ツールが無ければ入っているかどうか判定できないので、偽らずに何も出さない
   esac
-  if [ -d "$dir" ]; then echo " (installed)"; else echo " (NOT installed)"; fi
+  [ -d "$dir" ] || { echo " (NOT installed)"; return 0; }
+  # ディレクトリ名が版でもリンク先は別の版であり得る。ピン行の STATUS はピンの値のままで、実体は rbenv/asdf の行が判定する
+  v="$(version_dir_name "$dir")"
+  if [ "$v" = "$1" ]; then echo " (installed)"; else echo " (installed, runs $v)"; fi
 }
 
 discover_args() {
@@ -255,18 +281,25 @@ post_body() { # $1=html $2=version $3=dest(body only) $4=url for messages
   # 200 で別ページ（ログイン画面・プロキシ）が返ると定型句が無く OUTDATED に化けるので、見出しで対象の告知か確かめる。
   # 「Ruby 4.0.3」の部分一致だと 4.0.30 の記事が通るため、<title> の全体で比べる。
   # 記事末尾の Recent News は他記事の抜粋（security fixes を含み得る）を出すので、本文 <div id="content"> から
-  # 最初の <section までに切り詰める（行に依存しないよう 1 行にしてから切る）。
-  # 見出しか本文の目印が無い、または本文に文章が無ければレイアウト変更とみなし、黙って OUTDATED にしない
-  # （空の <div id="content"> でも閉じタグが残るので、ファイルサイズでは空を検出できない）
-  grep -qF "<title>Ruby $2 Released" "$1" && grep -qF '<div id="content">' "$1" &&
-    tr '\n' ' ' <"$1" | sed -E 's/.*<div id="content">//; s/<section .*//' >"$3" &&
-    has_text "$3" && return 0
+  # 最初の <section（無ければ </article>）までに切り詰める（行に依存しないよう 1 行にしてから切る）。
+  # 告知の体裁でない、または本文に文章が無ければレイアウト変更とみなし、黙って OUTDATED にしない
+  post_is_announcement "$1" "$2" &&
+    tr '\n' ' ' <"$1" | sed -E 's/.*<div id="content">//; s/<\/article>.*//; s/<section .*//' >"$3" &&
+    has_body_text "$3" && return 0
   echo "ERROR: unexpected content from $4 (not the announcement for $2, or no article body)" >&2
   exit 2
 }
 
-has_text() { # $1=html fragment -> true when something other than tags and whitespace remains
-  sed 's/<[^>]*>//g' "$1" | grep -q '[^[:space:]]'
+post_is_announcement() { # $1=html $2=version
+  # 見出し・本文の目印・本文の終端（Recent News の <section か </article>）が揃って初めて告知とみなす。
+  # 終端が無いと sed がページ末尾まで本文に含め、フッターの文字で本文ありに化ける
+  grep -qF "<title>Ruby $2 Released" "$1" && grep -qF '<div id="content">' "$1" && grep -qE '<section |</article>' "$1"
+}
+
+has_body_text() { # $1=body html -> true when a paragraph with text is present
+  # 告知は Markdown 生成でリード文「Ruby X has been released.」が必ず <p> になる。見出しだけの応答を本文ありにしない
+  # （空の <div id="content"> でも閉じタグが残るので、ファイルサイズでは空を検出できない）
+  grep -q '<p[ >]' "$1" && sed 's/<[^>]*>//g' "$1" | grep -q '[^[:space:]]'
 }
 
 post_mentions_security() { # $1=version
@@ -407,7 +440,7 @@ remediation_for_update() { # $1=src $2=ver $3=fixed $4=loc
   case "$1" in
     homebrew:*) printf -- '- %s %s -> %s: brew upgrade %s\n' "$1" "$2" "$3" "${1#homebrew:}" ;;
     rbenv) printf -- '- rbenv %s -> %s: %s%s, then repoint .ruby-version files\n' "$2" "$3" "$(rbenv_install_cmd "$3")" "$(rbenv_global_hint "$4" "$3")" ;;
-    asdf) printf -- '- asdf %s -> %s: asdf install ruby %s, then update .tool-versions\n' "$2" "$3" "$3" ;;
+    asdf) printf -- '- asdf %s -> %s: %s, then update .tool-versions\n' "$2" "$3" "$(asdf_install_cmd "$3")" ;;
     pin | pin:*) printf -- '- %s -> %s: %s, then update the pin file\n' "$4" "$3" "$(install_cmd "$3" "${1#pin:}")" ;;
     *) printf -- '- %s %s -> %s: install the fixed version (%s)\n' "$1" "$2" "$3" "$4" ;;
   esac
@@ -474,7 +507,9 @@ main() {
   print_actions "$judged"
   print_bundled_info
 
-  [ "$(count_status "$judged" NEEDS_UPDATE EOL)" -eq 0 ]
+  # 対処が要る事実（NEEDS_UPDATE / EOL）は点検が未完了でも確定しているので 1 を優先し、無ければ未完了を 2 で知らせる
+  [ "$(count_status "$judged" NEEDS_UPDATE EOL)" -eq 0 ] || exit 1
+  [ ! -s "$INCOMPLETE" ] || { echo "WARNING: check incomplete, see the warnings above" >&2; exit 2; }
 }
 
 main "$@"
