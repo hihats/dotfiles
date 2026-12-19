@@ -43,9 +43,10 @@ ln -sf ~/github/hihats/dotfiles/.agents/rules/claims.md ~/.claude/rules/claims.m
 # （~/.claude/CLAUDE.md と同じく失敗にはしない。途中で exit すると以降の Claude hook・Codex・Neovim・direnv のリンクが張られない）。
 # 張るのは、無いときと、既にこの repo のファイルを指す symlink（張り直し）のときだけ。
 # ディレクトリへの symlink だと -f だけでは辿って中に作るので -n で symlink 自体を置き換える。
-# ln の失敗（親ディレクトリが書けない等）を || で警告にして続行するのは、set -e で以降のリンクが止まるため
+# ln の失敗（親ディレクトリが書けない等）を || で警告にして続行するのは、set -e で以降のリンクが止まるため。
+# -ef も見るのは相対パスの symlink を未管理扱いしないため。文字列比較も残すのは source が一時的に無くても管理下の link を受け入れるため
 managed_or_absent() {
-  { [ ! -e "$2" ] && [ ! -L "$2" ]; } || { [ -L "$2" ] && [ "$(readlink "$2")" = "$1" ]; }
+  { [ ! -e "$2" ] && [ ! -L "$2" ]; } || { [ -L "$2" ] && { [ "$(readlink "$2")" = "$1" ] || [ "$2" -ef "$1" ]; }; }
 }
 src=~/github/hihats/dotfiles/.claude/github-hihats.CLAUDE.md
 dst=~/github/hihats/CLAUDE.md

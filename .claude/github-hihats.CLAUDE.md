@@ -1,5 +1,8 @@
 # ~/github/hihats/ 配下の共通指示（Claude Code 専用。Codex はこのファイルを読まない）
 
+> このファイルがあるため、配下の AGENTS-only リポジトリでは AGENTS.md が既定で読まれない（作業ディレクトリかその上に CLAUDE.md があると Claude Code は AGENTS.md を読まない）。
+> そのリポジトリでは `@AGENTS.md` の 1 行だけの `CLAUDE.md` をリポジトリのルートに置く。無ければ作成を提案する。このファイルから import できないのは、import が書いた側のファイルからの相対で解決されるため
+
 ## PR のコードレビューは Codex に出させ、Claude が確認ループを回す
 
 - いつ: PR を作成した直後と、その PR のブランチを push するたび。ユーザーに頼まれなくても行う
