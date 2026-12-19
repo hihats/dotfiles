@@ -3,18 +3,22 @@
 ## PR のコードレビューは Codex に出させ、Claude が確認ループを回す
 
 - いつ: PR を作成した直後と、その PR のブランチを push するたび。ユーザーに頼まれなくても行う
-- 対象 PR: 最初に PR 番号を確定する（作成直後ならその番号、push 後は `gh pr list --head <ブランチ> --state open --json number,baseRefName`）。
-  以後の `gh pr view` にはその番号を渡す。候補が複数（同じ head で base が違う PR）ならユーザーに聞く。
-  引数なしの `gh pr view` は現在のブランチで解決するので、PR を取り違え得る
-- 前提: 作業ツリーがきれい（`git status --porcelain` が空）で、`HEAD` が PR の head（`gh pr view <PR番号> --json headRefOid -q .headRefOid`）と一致していること。
+- 対象 PR: PR は **URL** で持ち回る。作成直後は `gh pr create` が出力した URL。
+  push 後は `gh pr list --head <ブランチ> --state open --json url,baseRefName` で解決し、fork（`gh repo view --json parent` が null でない）なら `--repo <parent>` でも探す。
+  候補が複数（同じ head で base が違う PR）ならユーザーに聞く。以後の `gh pr view` には URL を渡す。
+  番号や引数なしの `gh pr view` は `gh` の既定リポジトリや現在のブランチに依存するので、fork PR で取り違え得る
+- 前提: 作業ツリーがきれい（`git status --porcelain` が空）で、`HEAD` が PR の head（`gh pr view <PR URL> --json headRefOid -q .headRefOid`）と一致していること。
   違えば止めて状態を報告し、どうするかをユーザーに聞く（前提の確認は読み取りだけ。無関係な編集を PR に載せない）。
   Codex は作業ツリーと merge-base を比べるので、未コミットの編集が指摘に混ざる（または pushed な欠陥を隠す）
-- 比較先: PR の base（`gh pr view <PR番号> --json baseRefName -q .baseRefName`）。リポジトリの既定ブランチではない（スタック PR では親 PR の差分が混ざる）。
-  base は PR の URL のリポジトリ（target）から、ブランチの完全な ref 名で取る:
-  `git fetch "$(gh pr view <PR番号> --json url -q .url | sed 's#/pull/.*##').git" "refs/heads/<base>"`。fetch が失敗したらレビューに進まない。
-  そのあと、リポジトリのルート（worktree 中はその worktree）で `codex review --base FETCH_HEAD`。
+- 比較先: PR の base（`gh pr view <PR URL> --json baseRefName -q .baseRefName`）。リポジトリの既定ブランチではない（スタック PR では親 PR の差分が混ざる）。
+  target は PR URL の `owner/repo`。fetch 元は、`git remote -v` にその `owner/repo` を指すリモートがあればその名前、
+  無ければ `gh repo view <owner/repo> --json sshUrl,url` のうち `origin` と同じプロトコル（`git@` か `https://`）の URL
+  （Web URL からの HTTPS 固定だと、SSH のみで使っている私有リポジトリで fetch が失敗する）。
+  専用 ref に取って SHA を固定する: `git fetch <fetch元> "+refs/heads/<base>:refs/codex-review/base"` → `BASE=$(git rev-parse refs/codex-review/base)`。
+  fetch が失敗したらレビューに進まない。そのあと、リポジトリのルート（worktree 中はその worktree）で `codex review --base "$BASE"`。再実行も同じ `$BASE` を使う。
   `origin` の同名ブランチを使わないのは、fork PR では `origin` が fork で、古い同名ブランチがあると違う diff を見るため。
-  `refs/heads/` を付けるのは、ブランチ名だけだと同名のタグが `FETCH_HEAD` に入るため（再現済み）。
+  `refs/heads/` を付けるのは、ブランチ名だけだと同名のタグが取れるため（再現済み）。
+  `FETCH_HEAD` を使わないのは、他のシェルや IDE の fetch で上書きされるため。専用 ref は次回 `+` 付きの fetch で上書きされるので消さなくてよい。
   `--base` と独自プロンプトは排他。`--json` / `-o` は無い
 - 出力: `codex review … >"$out" 2>&1; echo $?` のように stdout と stderr を `mktemp -d` 配下の 1 ファイルに保存し、exit status も記録する（進行ログは stderr に出る）。
   ただし base が解決できなくても exit は 0 で、stdout は「Review blocked …」の 1 行になるので、終了コードだけで成否を判断しない。
