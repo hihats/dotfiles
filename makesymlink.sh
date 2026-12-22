@@ -35,6 +35,26 @@ ln -sfn ~/github/hihats/dotfiles/.agents/skills/invest ~/.claude/skills/invest
 mkdir -p ~/.claude/rules
 ln -sf ~/github/hihats/dotfiles/.claude/rules/worktree.md ~/.claude/rules/worktree.md
 ln -sf ~/github/hihats/dotfiles/.agents/rules/claims.md ~/.claude/rules/claims.md
+# ~/github/hihats/ 配下だけに効かせる Claude 専用の指示。~/.claude/rules/ は全プロジェクトに効き、paths: は
+# 作業ディレクトリ相対で Read/Edit したファイルに照合されるため、ディレクトリツリーで絞れない。親ディレクトリの
+# CLAUDE.md は配下のどの cwd からも読まれる（code.claude.com/docs/en/memory）。
+# ~/github/hihats は作らない: この script の source はすべてその配下にあり、無ければ script 自体が成立しない
+# 手書きの CLAUDE.md や、dotfiles 外の指示を指す symlink が既にあれば、黙って消したり張り替えたりせずにこのリンクだけ飛ばす
+# （~/.claude/CLAUDE.md と同じく失敗にはしない。途中で exit すると以降の Claude hook・Codex・Neovim・direnv のリンクが張られない）。
+# 張るのは、無いときと、既にこの repo のファイルを指す symlink（張り直し）のときだけ。
+# ディレクトリへの symlink だと -f だけでは辿って中に作るので -n で symlink 自体を置き換える。
+# ln の失敗（親ディレクトリが書けない等）を || で警告にして続行するのは、set -e で以降のリンクが止まるため。
+# -ef も見るのは相対パスの symlink を未管理扱いしないため。文字列比較も残すのは source が一時的に無くても管理下の link を受け入れるため
+managed_or_absent() {
+  { [ ! -e "$2" ] && [ ! -L "$2" ]; } || { [ -L "$2" ] && { [ "$(readlink "$2")" = "$1" ] || [ "$2" -ef "$1" ]; }; }
+}
+src=~/github/hihats/dotfiles/.claude/github-hihats.CLAUDE.md
+dst=~/github/hihats/CLAUDE.md
+if managed_or_absent "$src" "$dst"; then
+  ln -sfn "$src" "$dst" || echo "WARNING: could not link $dst (parent not writable?); left as is, continuing" >&2
+else
+  echo "WARNING: $dst exists and is not managed by dotfiles; left as is. Merge it into .claude/github-hihats.CLAUDE.md, move it away (mv), then rerun" >&2
+fi
 mkdir -p ~/.claude/hooks
 ln -sf ~/github/hihats/dotfiles/.claude/hooks/inject-review-practices.sh ~/.claude/hooks/inject-review-practices.sh
 

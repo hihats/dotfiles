@@ -8,6 +8,46 @@ Claude Code と Codex CLI の設定・運用について
 
 hookスクリプト（`.claude/hooks/`配下）も同様に`~/.claude/hooks/`へsymlinkされる。スクリプト本体はここに置き、どのイベントで呼ぶかはプロジェクト側の`.claude/settings.local.json`で絶対パス指定する（例: `inject-review-practices.sh`は、コードレビュー系スキルの起動時に、そのリポジトリ内（worktreeで作業中はそのworktree）で追跡されている`code_review_practices.md`（置き場所は問わない）とCLAUDE.mdの観点を参照させる。対象ファイルがないリポジトリでは何もしない。パスに非ASCIIを含む`code_review_practices.md`は対象外で、hookが警告を出す。Gitが引用符つきで出力するためで、パスはASCIIに揃える）。
 
+## `~/github/hihats/`配下だけに効くClaudeの指示
+
+`.claude/github-hihats.CLAUDE.md`を`~/github/hihats/CLAUDE.md`へ張る（`makesymlink.sh`）。Claude Codeは`CLAUDE.md`を作業ディレクトリとその上位ディレクトリから読むので、配下のどのリポジトリ（worktree含む）で始めたセッションにも効き、`~/github/`配下の他のディレクトリには効かない（[Claude Code docs: Manage Claude's memory](https://code.claude.com/docs/en/memory)）。
+
+- `~/.claude/rules/`に置かない理由: ユーザーレベルのルールは全プロジェクトに効く。`paths:`で絞れるのは「作業ディレクトリ相対のパスに一致するファイルをRead/Editしたとき」だけで、ディレクトリツリーでは絞れない
+- Codexには渡らない: Codexは`AGENTS.md`（と`config.toml`で足した`CLAUDE.md`フォールバック）をリポジトリのルートからcwdまでしか探さない（Codex docsの記述に基づく。実機では未確認）
+- 副作用: 作業ディレクトリかその上に`CLAUDE.md`があると、Claude Codeは既定では`AGENTS.md`を読まない（同docsの"Project instructions"）。`~/github/hihats/`配下のAGENTS-onlyリポジトリ（2026-12-20時点で`jp-pii-workbench`）では、親の`CLAUDE.md`を置いた途端にリポジトリの`AGENTS.md`が読まれなくなる（実機で確認）
+  - 対処: 該当リポジトリに`@AGENTS.md`の1行だけの`CLAUDE.md`を置く。親の`CLAUDE.md`からimportできないのは、importが書いた側のファイルからの相対で解決されるため
+  - 全体設定`claude-md-and-agents-md`（両方を読む）を採らないのは、`~/github/hihats/`の外にCLAUDE.mdとAGENTS.mdの両方を持つリポジトリが4つあり、重複や余分な読み込みが起きるため
+
+### 今の内容: PRを出したらCodexにレビューさせ、Claudeが確認するループ
+
+手順（コマンドの形は`.claude/github-hihats.CLAUDE.md`に書いてある）:
+
+1. PRはURLで持ち回る（作成時のURLを使う）。失ったときだけ、push先（ホスト込み）と直前のpushの宛先ブランチから1回だけ探し、見つかった候補は人に確認してから使う。絞れなければURLを聞く
+2. 作業ツリーがきれいで、`HEAD`がPRのheadと一致していることを確かめる。崩れていれば直さずに止めて人に聞く
+3. PRのbaseブランチ（`gh pr view <URL> --json baseRefName`）を、fetch URLがtarget（ホスト込み）を指すリモートから`refs/heads/<base>`でworktree固有の`refs/worktree/`配下の専用refに`git fetch`し、SHAに固定する
+4. `codex review --base <SHA>`で指摘を取る。stdoutとstderrは1ファイルに保存して読む
+5. 各指摘を再現や公式資料で検証し、妥当/見送りを報告して承認を得る
+6. 編集前に承認時の`HEAD`と作業ツリーを再確認してから修正し、PRのheadと同じ先へpushして再レビューする。妥当と判断した指摘が未解決で残らず、新規指摘も無くなるまで繰り返す（同じ指摘の再出は未解決）
+7. 各ラウンドの指摘と対応はPRコメントに1件ずつ記録する
+
+そうしている理由:
+
+- PRをURLで持つ: 番号や引数なしの`gh pr view`は、`gh`の既定リポジトリや現在のブランチに依存して取り違える
+- 作業ツリーをきれいにしておく: Codexは作業ツリーとmerge-baseを比べるので、未コミットの編集が指摘に混ざる
+- baseはPRのbaseブランチで、既定ブランチではない: スタックPRで親の差分が混ざらないため
+- fetch元はfetch URLがtargetを指すリモート: fork PRで`origin`の同名ブランチを見ないため。無ければ`origin`と同じプロトコルのURLを使う（HTTPS固定だとSSHのみの私有リポジトリで失敗する）
+- `refs/heads/`を付ける: 同名タグに負けないため
+- `FETCH_HEAD`を使わない: 他のfetchで上書きされるため。`refs/`配下の通常のrefも共有で、別worktreeのレビューに上書きされるので`refs/worktree/`配下にする
+- fetchからレビューまで`&&`で連結する: Codexは無いrefを渡されても`origin/<base>`に切り替えて続行するので、fetchの失敗を結果から見分けられないため
+- refspecの変数は`${B}`と囲む: Bashツールはzshなので、`"$B:refs/..."`の`:r`が修飾子になる（fetchの失敗と`:r`の件はどちらも2026-12-20に実際に起きた）
+
+`codex review`の制約（codex-cli 0.179.0、[Codex CLI reference](https://developers.openai.com/codex/cli/reference)）:
+
+- `--base`と独自プロンプトは排他。`--json`や`-o`は無い
+- 進行ログはstderrに出る。exit statusはbaseが解決できなくても0なので、末尾の文面で成否を判断する
+- findingsが無く`code-mode host`等のエラーだけなら、`codex review`だけを同じSHAで1回だけ再実行する（2026-12-20に、実行中のHomebrewによるCodex更新で旧版のディレクトリが消えて発生。再実行で回復）
+- `--trust`は付けない。未信頼のリポジトリでもレビューは走り、読まれないのはプロジェクトのconfigとMCPだけ。信頼は将来のセッションにも残り、MCPをsandboxの外で動かし得るので、保存するかは人が決める
+
 ## Claude Code プラグイン
 
 `.claude/settings.json`は`hihats`マーケットプレイス（GitHubの[hihats/claude-plugins](https://github.com/hihats/claude-plugins)）を登録し、`meta-review@hihats`と`ocp-guard@hihats`を有効にしている。有効化は設定だけで、プラグイン本体がこの機体に取得されていないと動かない。meta-reviewの`PreCompact`、ocp-guardの`UserPromptSubmit`/`PreToolUse`のhookは、取得前はエラーにならず黙って動かないので、`makesymlink.sh`の後に取得して確認する:
