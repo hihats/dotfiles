@@ -78,7 +78,8 @@ fi
 zplug load
 
 cursor() {
-    open -n -a "Cursor.app" --args "$PWD"
+    # アプリ名は Cursor.app から Grok Build.app に改名されたので、名前ではなくバンドル ID で指定する
+    open -n -b com.todesktop.230313mzl4w4u92 --args "$PWD"
 }
 bindkey "^R" history-incremental-search-backward
 bindkey "^A" beginning-of-line
